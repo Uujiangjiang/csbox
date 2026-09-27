@@ -1,0 +1,44 @@
+// ---------------------------------------------------------------------------
+//  CS Box C++ 版 · 资源脚本
+//  编：windres resources\app.rc -O coff -o build\app.res
+// ---------------------------------------------------------------------------
+#include <windows.h>
+
+#define IDI_APPICON 101
+
+// 主图标。七个尺寸全在 app.ico 里（16/24/32/48/64/128/256）。
+IDI_APPICON  ICON  "app.ico"
+
+// 应用清单：声明 DPI 感知 + 依赖 comctl32 v6，顺带把权限写成 asInvoker。
+// 少了这个在 4K 屏上会被系统拉伸成糊的。
+1 RT_MANIFEST "app.manifest"
+
+// 版本信息，属性页上看得见
+1 VERSIONINFO
+FILEVERSION     1,0,9,0
+PRODUCTVERSION  1,0,9,0
+FILEFLAGSMASK   0x3fL
+FILEFLAGS       0x0L
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_APP
+FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404b0"                 // 简体中文，Unicode
+        BEGIN
+            VALUE "CompanyName",      "CS Box"
+            VALUE "FileDescription",  "CS Box · 赛前信息"
+            VALUE "FileVersion",      "1.0.9.0"
+            VALUE "InternalName",     "CSBox"
+            VALUE "LegalCopyright",   "Copyright (C) 2026"
+            VALUE "OriginalFilename", "CSBox.exe"
+            VALUE "ProductName",      "CS Box"
+            VALUE "ProductVersion",   "1.0.9"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x804, 1200
+    END
+END

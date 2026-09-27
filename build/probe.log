@@ -1,0 +1,35 @@
+================================================================
+  CS Box C++ 版 · 工具链与系统 API 探针
+================================================================
+
+[1] 编译器
+  [OK]   Win64 + C++20                      x86_64 | __cplusplus=202002 | pointer=8B
+
+[2] bcrypt (CNG)
+  [OK]   SHA-256 测试向量                       abc -> ba7816bf...15ad
+  [OK]   HMAC-SHA256 测试向量                   RFC 4231 #1
+  [OK]   AES-256-ECB 测试向量                   NIST SP800-38A F.1.3 解密
+
+[3] GDI+
+  [OK]   GdiplusStartup                     GDI+ 初始化成功
+  [OK]   离屏绘制 + 中文字体                        Bitmap/Graphics/Font 全部可用
+  [OK]   从文件解码图片                            PNG/JPG/GIF 解码链可用
+
+[4] 进程枚举（客户端检测）
+  [OK]   进程枚举                               可用（当前命中 0 个目标进程）
+  [OK]   VirtualQueryEx / ReadProcessMemory 内存扫描链可用
+
+[5] WinHTTP
+  [OK]   GET pvp.wanmei.com (PAC)           HTTP 200 · {"code":0,"msg":"","data":{"76561198776760424":[{"id":"3682894","game_abbr":"CSGO","type":"0","steam_id64":"76561198776760424","nickname":"xaNTaRes","zq_id":"76
+
+[6] WMI 设备码（必须与 Python 版一致）
+  [OK]   读取主板序列号                            baseboard
+         序列号  = 231230705400760
+         设备码  = EA67-D504
+         卡密#1  = 5JT5KB-ABHHOR-FAOEEC-ALRS4R
+         卡密#2  = 5JT5KB-ACIAYQ-MIUIDN-DQTQ7M
+  [OK]   设备码与 Python 版一致                    EA67-D504 ✓
+
+================================================================
+  RESULT = ALL PASS
+================================================================

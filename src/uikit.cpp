@@ -146,7 +146,7 @@ gd::Font* mono(int px, bool bold)
     if (f->GetLastStatus() != gd::Ok)
     {
         delete f;
-        f = font(px, bold);
+        f = new gd::Font(L"Segoe UI", (REAL)px, gd::FontStyleRegular, gd::UnitPixel);
     }
     font_cache()[k] = f;
     return f;
@@ -190,43 +190,10 @@ void Canvas::blit(HDC dc)
 {
     if (!bmp_ || w_ <= 0 || h_ <= 0) return;
     gd::Graphics target(dc);
+    target.SetPageUnit(gd::UnitPixel);
     target.SetCompositingMode(gd::CompositingModeSourceCopy);
     target.SetInterpolationMode(gd::InterpolationModeNearestNeighbor);
     target.DrawImage(bmp_, gd::Rect(0, 0, w_, h_), 0, 0, w_, h_, gd::UnitPixel);
-}
-
-bool Canvas::probe(int x, int y, gd::Color* out) const
-{
-    if (!bmp_ || !out) return false;
-    if (x < 0 || y < 0 || x >= w_ || y >= h_) return false;
-    return bmp_->GetPixel(x, y, out) == gd::Ok;
-}
-
-bool Canvas::save_png(const wchar_t* path)
-{
-    if (!bmp_ || !path) return false;
-
-    // GDI+ 不导出 PNG 编码器的 CLSID 常量，只能按 MIME 从编码器表里翻。
-    UINT num = 0, size = 0;
-    if (gd::GetImageEncodersSize(&num, &size) != gd::Ok || size == 0) return false;
-
-    std::vector<BYTE> buf(size);
-    auto* list = reinterpret_cast<gd::ImageCodecInfo*>(buf.data());
-    if (gd::GetImageEncoders(num, size, list) != gd::Ok) return false;
-
-    CLSID png{};
-    bool found = false;
-    for (UINT i = 0; i < num; ++i)
-    {
-        if (wcscmp(list[i].MimeType, L"image/png") == 0)
-        {
-            png = list[i].Clsid;
-            found = true;
-            break;
-        }
-    }
-    if (!found) return false;
-    return bmp_->Save(path, &png, nullptr) == gd::Ok;
 }
 
 // ------------------------------------------------------------------ 原语
@@ -316,10 +283,10 @@ void draw_run(gd::Graphics& g, const std::wstring& s, const gd::RectF& box,
 void text(gd::Graphics& g, const std::wstring& s, const RECT& r, Rgb c,
           int px, bool bold, Align align, bool clip, bool use_mono)
 {
-    if (s.empty()) return;
+    if (s.empty() || r.right <= r.left || r.bottom <= r.top) return;
 
-    gd::StringFormat fmt;
-    fmt.SetFormatFlags(gd::StringFormatFlagsNoWrap);
+    gd::StringFormat fmt(gd::StringFormat::GenericTypographic());
+    fmt.SetFormatFlags(fmt.GetFormatFlags() | gd::StringFormatFlagsNoWrap);
     fmt.SetTrimming(clip ? gd::StringTrimmingEllipsisCharacter : gd::StringTrimmingNone);
     if (align == A_CENTER)
     {
@@ -346,10 +313,11 @@ void text(gd::Graphics& g, const std::wstring& s, const RECT& r, Rgb c,
         return;
     }
 
-    gd::GraphicsState st = g.SetClip(
-        gd::Rect(r.left, r.top, r.right - r.left, r.bottom - r.top));
+    GraphicsStateGuard state(g);
+    g.SetClip(
+        gd::Rect(r.left, r.top, r.right - r.left, r.bottom - r.top), gd::CombineModeIntersect);
     draw_run(g, s, box, c, px, bold, align, use_mono, fmt);
-    g.Restore(st);
+
 }
 
 int text_width(gd::Graphics& g, const std::wstring& s, int px, bool bold, bool use_mono)

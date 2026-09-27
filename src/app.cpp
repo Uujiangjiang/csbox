@@ -1,174 +1,139 @@
-// ---------------------------------------------------------------------------
-//  CS Box C++ 版 · 生命周期 / 布局 / 交互 / 偏好 / 卡密
-// ---------------------------------------------------------------------------
+// Window lifecycle, logical-pixel layout and UI interaction.
 #include "app.h"
-
 #include <shellapi.h>
+#include <commdlg.h>
 #include <windowsx.h>
-
 #include <algorithm>
 #include <cmath>
-
+#include <cstring>
 #include "base.h"
 #include "device.h"
-#include "matchstate.h"
-#include "pw5e.h"
 
-namespace csbox {
-namespace ui {
-
+namespace csbox { namespace ui {
 const wchar_t* VERSION = L"1.09";
-
-// ------------------------------------------------------------------ 列实例
-
 const Col TEAM_COLS[] = {
-    { L"玩家",           118, 0, false },
-    { L"封禁",            80, 0, false },
-    { L"当前",            44, 1, false },
-    { L"最高",            44, 1, false },
-    { L"赛季RT",          46, 2, true  },
-    { L"场次",            50, 2, true  },
-    { L"最近10把平均rt",  86, 2, true  },
-    { L"RWS",             42, 2, true  },
-    { L"ADR",             44, 2, true  },
-    { L"K/D",             44, 2, true  },
+    {L"玩家",118,0,false}, {L"封禁",80,0,false},
+    {L"当前",44,1,false}, {L"最高",44,1,false},
+    {L"赛季RT",46,2,true}, {L"场次",50,2,true},
+    {L"近期RT",86,2,true}, {L"RWS",42,2,true},
+    {L"ADR",44,2,true}, {L"K/D",44,2,true}
 };
-const int TEAM_N = 10;
-const int TEAM_W = 118 + 80 + 44 + 44 + 46 + 50 + 86 + 42 + 44 + 44;
+const int TEAM_N = 10, TEAM_W = 598;
 const int TEAM_H = BAR + HDR + TEAM_ROWS * RH;
-
 const Col DET_COLS[] = {
-    { L"时间",    140, 0, true  },
-    { L"地图",     78, 0, false },
-    { L"结果",     46, 1, false },
-    { L"RT",       52, 2, true  },
-    { L"RWS",      54, 2, true  },
-    { L"ADR",      58, 2, true  },
-    { L"K/D",      54, 2, true  },
-    { L"赛前elo",  84, 2, true  },
+    {L"时间",140,0,false}, {L"地图",78,0,false},
+    {L"结果",46,1,false}, {L"RT",52,2,true},
+    {L"RWS",54,2,true}, {L"ADR",58,2,true},
+    {L"K/D",54,2,true}, {L"赛前elo",84,2,true}
 };
-const int DET_N = 8;
-const int DET_W = 140 + 78 + 46 + 52 + 54 + 58 + 54 + 84;
-
-// ===========================================================================
-//  工具
-// ===========================================================================
-
-static std::wstring W(const std::string& s) { return u8_to_w(s); }
-
-// ===========================================================================
-//  构造 / 销毁
-// ===========================================================================
-
+const int DET_N = 8, DET_W = 566;
+namespace {
+std::wstring W(const std::string& s) { return u8_to_w(s); }
+COLORREF native_color(Rgb c) { return RGB((c >> 16) & 255, (c >> 8) & 255, c & 255); }
+UINT window_dpi(HWND window)
+{
+    const auto fn = reinterpret_cast<UINT (WINAPI*)(HWND)>(
+        GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow"));
+    const UINT dpi = fn ? fn(window) : 96;
+    return dpi ? dpi : 96;
+}
+void adjust_rect(RECT& rc, UINT dpi)
+{
+    const auto fn = reinterpret_cast<BOOL (WINAPI*)(LPRECT,DWORD,BOOL,DWORD,UINT)>(
+        GetProcAddress(GetModuleHandleW(L"user32.dll"), "AdjustWindowRectExForDpi"));
+    if (fn) fn(&rc, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
+    else AdjustWindowRectEx(&rc, WS_OVERLAPPEDWINDOW, FALSE, 0);
+}
+bool contains(const RECT& rc, int x, int y)
+{
+    return x >= rc.left && x < rc.right && y >= rc.top && y < rc.bottom;
+}
+}
 App::App()
 {
-    hand_  = LoadCursor(nullptr, IDC_HAND);
+    hand_ = LoadCursor(nullptr, IDC_HAND);
     arrow_ = LoadCursor(nullptr, IDC_ARROW);
 }
-
 App::~App()
 {
     stop_ = true;
     if (th_.joinable()) th_.join();
-    bg_free(bg_);
-    bg_ = nullptr;
+    if (hwnd_ && IsWindow(hwnd_)) DestroyWindow(hwnd_);
+    if (edit_font_) DeleteObject(edit_font_);
+    if (edit_brush_) DeleteObject(edit_brush_);
+    bg_.reset();
+    canvas_.reset();
+    gdiplus_shutdown();
 }
-
-// ===========================================================================
-//  偏好
-// ===========================================================================
-
+int App::pixels(int value) const { return MulDiv(value, (int)dpi_, 96); }
+int App::logical(int value) const { return MulDiv(value, 96, (int)dpi_); }
 void App::load_prefs()
 {
-    theme::Pref p = theme::load_pref();
-    prefs_.theme      = p.theme;
-    prefs_.bg_image   = p.bg_image;
-    prefs_.bg_fit     = p.bg_fit.empty() ? "cover" : p.bg_fit;
-    prefs_.bg_dim     = std::max(0, std::min(100, p.bg_dim));
-    prefs_.panel_tint = std::max(0, std::min(100, p.panel_tint));
-    prefs_.glass      = std::max(0, std::min(90, p.glass));
+    const theme::Pref p = theme::load_pref();
+    prefs_.theme = p.theme;
+    prefs_.bg_image = p.bg_image;
+    prefs_.bg_fit = p.bg_fit.empty() ? "cover" : p.bg_fit;
+    prefs_.bg_dim = std::clamp(p.bg_dim, 0, 100);
+    prefs_.panel_tint = std::clamp(p.panel_tint, 0, 100);
+    prefs_.glass = std::clamp(p.glass, 0, 90);
 }
-
 void App::save_prefs()
 {
     theme::Pref p;
-    p.theme      = prefs_.theme;
-    p.bg_image   = prefs_.bg_image;
-    p.bg_fit     = prefs_.bg_fit;
-    p.bg_dim     = prefs_.bg_dim;
-    p.panel_tint = prefs_.panel_tint;
-    p.glass      = prefs_.glass;
-    theme::save_pref(p);
+    p.theme = prefs_.theme; p.bg_image = prefs_.bg_image;
+    p.bg_fit = prefs_.bg_fit; p.bg_dim = prefs_.bg_dim;
+    p.panel_tint = prefs_.panel_tint; p.glass = prefs_.glass;
+    if (!theme::save_pref(p)) set_toast(L"设置保存失败，请检查配置目录是否可写");
 }
-
 void App::reload_bg()
 {
-    bg_free(bg_);
-    bg_ = nullptr;
+    panel_colors_.clear();
+    bg_.reset();
     if (prefs_.bg_image.empty()) return;
-
-    gd::Bitmap* b = nullptr;
-    if (bg_load(W(prefs_.bg_image), &b))
-    {
-        bg_ = b;
-        LOGI("背景图已载入：%s", prefs_.bg_image.c_str());
-    }
-    else
-    {
-        // 读不出来就清掉配置，免得每帧重试
-        LOGW("背景图读不出来，已清除：%s", prefs_.bg_image.c_str());
-        prefs_.bg_image.clear();
-        save_prefs();
-    }
+    gd::Bitmap* image = nullptr;
+    if (bg_load(W(prefs_.bg_image), &image)) bg_.reset(image);
+    else set_toast(L"背景图片无法读取，请重新选择图片");
 }
-
 void App::apply_prefs()
 {
     pal_ = theme::of(prefs_.theme);
-
-    // 窗口级透明（glass）是 SetLayeredWindowAttributes 作用在整个 HWND 上的，
-    // 设置面板一打开，面板本体、标题、按钮文字会跟着整窗一起变淡到看不清。
-    // 所以面板打开期间强制不透明，关掉面板再回到用户选的档位。
+    panel_colors_.clear();
     const int glass = settings_ ? 0 : prefs_.glass;
-
     LONG_PTR ex = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
     if (glass > 0)
     {
         SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, ex | WS_EX_LAYERED);
-        int a = (int)std::lround(255.0 * (100 - glass) / 100.0);
-        a = std::max(80, std::min(255, a));
-        SetLayeredWindowAttributes(hwnd_, 0, (BYTE)a, LWA_ALPHA);
+        const int alpha = std::clamp((int)std::lround(255.0 * (100-glass) / 100.0), 26, 255);
+        SetLayeredWindowAttributes(hwnd_, 0, (BYTE)alpha, LWA_ALPHA);
     }
     else if (ex & WS_EX_LAYERED)
     {
         SetLayeredWindowAttributes(hwnd_, 0, 255, LWA_ALPHA);
         SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, ex & ~WS_EX_LAYERED);
     }
-
-    reload_bg();
+    if (edit_brush_) DeleteObject(edit_brush_);
+    edit_brush_ = CreateSolidBrush(native_color(pal_.PANEL_ALT));
+    if (edit_) InvalidateRect(edit_, nullptr, TRUE);
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
-
 void App::open_settings(bool on)
 {
     if (settings_ == on) return;
-
     settings_ = on;
+    pressed_ = hot_ = Hit::None;
+    if (GetCapture() == hwnd_) ReleaseCapture();
+    if (on) settings_offset_ = 0;
+    wheel_delta_ = 0;
     layout();
-    // 打开时把整窗强制不透明、关闭时恢复用户选的档位，都在这里统一处理。
     apply_prefs();
+    focus_control(on ? Hit::LicInput : Hit::BtnSettings);
 }
-
 void App::set_toast(const std::wstring& s, int ms)
 {
-    toast_    = s;
-    toast_at_ = now_unix_ms() + ms;
+    toast_ = s;
+    toast_at_ = monotonic_ms() + ms;
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
 }
-
-// ===========================================================================
-//  卡密
-// ===========================================================================
-
 void App::load_lic()
 {
     DeviceInfo di = detect_device();
@@ -241,474 +206,486 @@ std::wstring App::lic_line() const
     return L"卡密无效";
 }
 
+
 void App::open_logs()
 {
-    std::wstring dir = pwstat_dir() + L"\\logs";
+    const std::wstring dir = pwstat_dir() + L"\\logs";
     make_dirs(dir);
-    ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    if ((INT_PTR)ShellExecuteW(hwnd_, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL) <= 32)
+        set_toast(L"无法打开日志目录");
 }
-
-// ===========================================================================
-//  创建
-// ===========================================================================
-
 bool App::init(HINSTANCE inst, int show)
 {
     inst_ = inst;
     if (!gdiplus_init()) return false;
-
-    load_prefs();
-    pal_ = theme::of(prefs_.theme);
-    load_lic();
-    reload_bg();
-
+    load_prefs(); pal_ = theme::of(prefs_.theme);
+    load_lic(); reload_bg();
     WNDCLASSEXW wc{};
-    wc.cbSize        = sizeof(wc);
-    wc.style         = CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS;
-    wc.lpfnWndProc   = &App::WndProc;
-    wc.hInstance     = inst;
-    wc.hCursor       = arrow_;
-    wc.hbrBackground = nullptr;               // 全自绘
+    wc.cbSize = sizeof(wc); wc.lpfnWndProc = &App::WndProc;
+    wc.hInstance = inst; wc.hCursor = arrow_;
+    wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(101)); wc.hIconSm = wc.hIcon;
     wc.lpszClassName = L"CSBoxMain";
     if (!RegisterClassExW(&wc))
     {
         LOGE("RegisterClassExW 失败：%s", w_to_u8(last_error_text()).c_str());
         return false;
     }
-
-    RECT rc{ 0, 0, DEF_W, DEF_H };
-    AdjustWindowRectEx(&rc, WS_OVERLAPPEDWINDOW, FALSE, 0);
-
-    hwnd_ = CreateWindowExW(0, L"CSBoxMain", L"CS Box",
-                            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-                            CW_USEDEFAULT, CW_USEDEFAULT,
-                            rc.right - rc.left, rc.bottom - rc.top,
-                            nullptr, nullptr, inst, this);
+    hwnd_ = CreateWindowExW(0, wc.lpszClassName, L"CS Box",
+        WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
+        DEF_W, DEF_H, nullptr, nullptr, inst, this);
     if (!hwnd_)
     {
         LOGE("CreateWindowExW 失败：%s", w_to_u8(last_error_text()).c_str());
         return false;
     }
-
-    apply_prefs();
-
-    // 开发验证用：带上 --settings 就让窗口一启动就落在设置面板上。
-    // 截图工具 shot.exe 只能抓初始窗口、点不了按钮，没有这个开关就没法
-    // 自动验证设置面板的渲染路径；正式使用时不会带这个参数。
+    dpi_ = window_dpi(hwnd_);
+    RECT rc{0,0,pixels(DEF_W),pixels(DEF_H)};
+    adjust_rect(rc, dpi_);
+    MONITORINFO monitor{}; monitor.cbSize = sizeof(monitor);
+    if (!GetMonitorInfoW(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &monitor))
+        monitor.rcWork = {0,0,GetSystemMetrics(SM_CXSCREEN),GetSystemMetrics(SM_CYSCREEN)};
+    const int width = std::min<int>(rc.right-rc.left, monitor.rcWork.right-monitor.rcWork.left);
+    const int height = std::min<int>(rc.bottom-rc.top, monitor.rcWork.bottom-monitor.rcWork.top);
+    SetWindowPos(hwnd_, nullptr, monitor.rcWork.left + (monitor.rcWork.right-monitor.rcWork.left-width)/2,
+        monitor.rcWork.top + (monitor.rcWork.bottom-monitor.rcWork.top-height)/2,
+        width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+    edit_ = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
+        WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL, 0,0,0,0,hwnd_,
+        reinterpret_cast<HMENU>(1001), inst_, nullptr);
+    if (!edit_)
     {
-        const wchar_t* cl = GetCommandLineW();
-        LOGI("命令行：%s", cl ? w_to_u8(cl).c_str() : "(null)");
-        if (cl && std::wstring(cl).find(L"--settings") != std::wstring::npos)
-        {
-            LOGI("检测到 --settings，直接打开设置面板");
-            open_settings(true);
-        }
+        LOGE("创建卡密输入框失败：%s", w_to_u8(last_error_text()).c_str());
+        return false;
     }
-
-    ShowWindow(hwnd_, show);
-    UpdateWindow(hwnd_);
-
+    SendMessageW(edit_, EM_SETLIMITTEXT, 64, 0);
+    apply_prefs(); update_edit(); layout();
+    const wchar_t* command = GetCommandLineW();
+    if (command && std::wstring(command).find(L"--settings") != std::wstring::npos)
+        open_settings(true);
+    ShowWindow(hwnd_, show); UpdateWindow(hwnd_);
     SetTimer(hwnd_, 1, POLL_MS, nullptr);
     SetTimer(hwnd_, 2, REFRESH_MS, nullptr);
-    SetTimer(hwnd_, 3, 300, nullptr);
-
+    SetTimer(hwnd_, 3, 200, nullptr);
     kick(true);
     return true;
 }
-
 int App::run()
 {
-    MSG msg;
-    while (GetMessageW(&msg, nullptr, 0, 0) > 0)
+    MSG msg{};
+    int result;
+    while ((result = GetMessageW(&msg, nullptr, 0, 0)) > 0)
     {
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
+        if (msg.message == WM_KEYDOWN && (msg.hwnd == hwnd_ || msg.hwnd == edit_))
+        {
+            if (msg.wParam == VK_TAB || msg.wParam == VK_ESCAPE || msg.wParam == VK_RETURN ||
+                (msg.hwnd == hwnd_ && msg.wParam == VK_SPACE))
+            { on_key((int)msg.wParam); continue; }
+            if (msg.hwnd == edit_ && msg.wParam == 'A' && (GetKeyState(VK_CONTROL) & 0x8000))
+            { SendMessageW(edit_, EM_SETSEL, 0, -1); continue; }
+        }
+        if (msg.message == WM_MOUSEWHEEL && msg.hwnd == edit_)
+        { dispatch(msg.message,msg.wParam,msg.lParam); continue; }
+        TranslateMessage(&msg); DispatchMessageW(&msg);
     }
-    return (int)msg.wParam;
+    return result == -1 ? 1 : (int)msg.wParam;
 }
-
 LRESULT CALLBACK App::WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
-    App* self = nullptr;
+    App* self = reinterpret_cast<App*>(GetWindowLongPtrW(h, GWLP_USERDATA));
     if (m == WM_NCCREATE)
     {
-        auto* cs = reinterpret_cast<CREATESTRUCTW*>(lp);
-        self = reinterpret_cast<App*>(cs->lpCreateParams);
-        SetWindowLongPtrW(h, GWLP_USERDATA, (LONG_PTR)self);
-        if (self) self->hwnd_ = h;
+        self = reinterpret_cast<App*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
+        SetWindowLongPtrW(h, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+        self->hwnd_ = h;
     }
-    else
-    {
-        self = reinterpret_cast<App*>(GetWindowLongPtrW(h, GWLP_USERDATA));
-    }
-    if (self) return self->dispatch(m, wp, lp);
-    return DefWindowProcW(h, m, wp, lp);
+    return self ? self->dispatch(m,wp,lp) : DefWindowProcW(h,m,wp,lp);
 }
-
-// ===========================================================================
-//  布局
-// ===========================================================================
-
+void App::update_edit()
+{
+    if (!edit_) return;
+    HFONT next = CreateFontW(-pixels(14),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,
+        DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,
+        DEFAULT_PITCH,L"Microsoft YaHei UI");
+    if (next)
+    {
+        SendMessageW(edit_, WM_SETFONT, reinterpret_cast<WPARAM>(next), TRUE);
+        if (edit_font_) DeleteObject(edit_font_);
+        edit_font_ = next;
+    }
+}
 void App::layout()
 {
-    RECT cr{};
-    GetClientRect(hwnd_, &cr);
-    lay_.w = cr.right;
-    lay_.h = cr.bottom;
-    regs_.clear();
-    mine_rc_.clear();
-    foe_rc_.clear();
-    det_rc_.clear();
-
-    const int w = lay_.w, h = lay_.h;
-    const int right = w - PADX;
-
-    int y = 12;
-    lay_.top = RECT{ PADX, y, right, y + 44 };
-    y += 44 + 4;
-
-    lay_.procs = RECT{ PADX, y, right, y + PROCS_H };
-    y += PROCS_H + 4;
-
-    lay_.info = RECT{ PADX, y, right, y + INFO_H };
-    y += INFO_H + 10;
-
-    const int tw = (w - PADX * 2 - GAP) / 2;
-    lay_.mine = RECT{ PADX, y, PADX + tw, y + TEAM_H };
-    lay_.foes = RECT{ PADX + tw + GAP, y, right, y + TEAM_H };
-    y += TEAM_H + 10;
-
-    const int bottom = h - 34;
-    lay_.dtitle = RECT{ PADX, y, right, y + BAR };
-    y += BAR + 2;
-    lay_.dhead = RECT{ PADX, y, right, y + HDR };
-    y += HDR;
-    lay_.det_rows = std::max(0, (bottom - y) / RH);
-    lay_.status  = RECT{ PADX, h - 30, right, h - 8 };
-
-    // ---------------------------------------------------------- 顶栏按钮
-    int bx = right;
-    auto btn = [&](int bw, Hit hit, int arg) {
-        bx -= bw;
-        regs_.push_back({ RECT{ bx, 14, bx + bw, 42 }, hit, arg });
-        bx -= 6;
+    RECT client{}; GetClientRect(hwnd_, &client);
+    lay_.w = logical(client.right); lay_.h = logical(client.bottom);
+    regs_.clear(); panel_colors_.clear();
+    const int right = lay_.w-PADX;
+    auto add = [&](RECT rc, Hit hit, int arg, const wchar_t* label = L"") {
+        regs_.push_back({rc,hit,arg,label});
     };
-    btn(76, Hit::BtnSettings, 0);
-    btn(76, Hit::BtnLogs, 0);
-    btn(76, Hit::BtnElevate, 0);
-    btn(76, Hit::BtnRefresh, 0);
-
-    // 授权标记（点开设置）
+    lay_.top = {PADX,12,right,56};
+    lay_.procs = {PADX,60,right,78};
+    lay_.info = {PADX,82,right,120};
+    int bx = right;
+    auto top = [&](Hit hit,const wchar_t* label) {
+        add({bx-72,18,bx,48},hit,0,label); bx -= 80;
+    };
+    top(Hit::BtnSettings,L"设置"); top(Hit::BtnLogs,L"日志");
+    top(Hit::BtnElevate,L"提权"); top(Hit::BtnRefresh,L"刷新");
+    add({bx-190,18,bx-8,48},Hit::PanelSettings,0);
+    auto ban_count = [](const std::vector<TRow>& rows) {
+        return (int)std::count_if(rows.begin(),rows.end(),[](const TRow& r) {return r.ban_ok && !r.ban.empty();});
+    };
+    const int ban_room = std::max(1,(lay_.h-(132+TEAM_H+12+BAR+2+HDR+3*RH+38+8))/(BANLH+4));
+    const int bans = std::min({TEAM_ROWS,ban_room,std::max(ban_count(snap_.mine),ban_count(snap_.foes))});
+    const int team_height = TEAM_H + (bans ? 8+bans*(BANLH+4) : 0);
+    const int tw = std::max(1,(lay_.w-2*PADX-GAP)/2);
+    lay_.mine = {PADX,132,PADX+tw,132+team_height};
+    lay_.foes = {PADX+tw+GAP,132,right,132+team_height};
+    for (int side=0; side<2; ++side)
     {
-        RECT r{ bx - 210, 16, bx - 6, 40 };
-        regs_.push_back({ r, Hit::PanelSettings, 0 });
-    }
-
-    // ---------------------------------------------------------- 表格行命中
-    for (int side = 0; side < 2; ++side)
-    {
-        const RECT& t = (side == 0) ? lay_.mine : lay_.foes;
-        for (int i = 0; i < TEAM_ROWS; ++i)
+        const RECT& t = side ? lay_.foes : lay_.mine;
+        for (int i=0; i<TEAM_ROWS; ++i)
         {
-            int ry = t.top + BAR + HDR + i * RH;
-            RECT r{ t.left, ry, t.right, ry + RH };
-            regs_.push_back({ r, Hit::TeamRow, side * 100 + i });
-            if (side == 0) mine_rc_.push_back(r);
-            else           foe_rc_.push_back(r);
+            const int y = t.top+BAR+HDR+i*RH;
+            add({t.left,y,t.right,y+RH},Hit::TeamRow,side*100+i);
         }
     }
-
-    // ---------------------------------------------------------- 设置面板
-    if (!settings_) return;
-
-    const int sw = 580, sh = std::min(640, h - 80);
-    const int sx = (w - sw) / 2, sy = (h - sh) / 2;
-    regs_.push_back({ RECT{ sx, sy, sx + sw, sy + sh }, Hit::None, 0 });
-    regs_.push_back({ RECT{ sx + sw - 108, sy + sh - 50, sx + sw - 28, sy + sh - 20 },
-                      Hit::SetClose, 0 });
-
-    const int lx = sx + 30, rx = sx + 168;
-    const int bw = 92, bh = 30, gap = 8;
-    int sy2 = sy + 74;
-
-    auto row = [&](int n, Hit h, int base) {
-        for (int i = 0; i < n; ++i)
-            regs_.push_back({ RECT{ rx + i * (bw + gap), sy2,
-                                    rx + i * (bw + gap) + bw, sy2 + bh }, h, base + i });
-    };
-
-    // 主题的两个按钮是两种不同的 hit（点击处理各走各的分支），不能像下面几行
-    // 那样共用一个 hit 靠 arg 区分 —— 否则 ThemeLight 根本没被注册，
-    // draw_settings 里 region(Hit::ThemeLight) 拿到 nullptr，直接解引用就闪退。
-    regs_.push_back({ RECT{ rx, sy2, rx + bw, sy2 + bh }, Hit::ThemeDark,  0 });
-    regs_.push_back({ RECT{ rx + bw + gap, sy2, rx + 2 * bw + gap, sy2 + bh }, Hit::ThemeLight, 0 });
-    sy2 += bh + 16;
-    row(2, Hit::BgPick, 0);      sy2 += bh + 16;   // 0=pick 1=clear
-    row(3, Hit::Fit, 0);         sy2 += bh + 16;
-    row(4, Hit::Dim, 0);         sy2 += bh + 16;
-    row(4, Hit::Tint, 0);        sy2 += bh + 16;
-    row(4, Hit::Glass, 0);       sy2 += bh + 22;
-
-    regs_.push_back({ RECT{ rx, sy2, sx + sw - 30, sy2 + bh }, Hit::LicInput, 0 });
-    sy2 += bh + 14;
-    regs_.push_back({ RECT{ rx, sy2, rx + 104, sy2 + bh }, Hit::LicActivate, 0 });
-    regs_.push_back({ RECT{ rx + 112, sy2, rx + 216, sy2 + bh }, Hit::LicCopy, 0 });
-    regs_.push_back({ RECT{ rx + 224, sy2, rx + 320, sy2 + bh }, Hit::LicClear, 0 });
-    (void)lx;
+    const int y = lay_.mine.bottom+12;
+    lay_.dtitle = {PADX,y,right,y+BAR};
+    lay_.dhead = {PADX,y+BAR+2,right,y+BAR+2+HDR};
+    lay_.detail = {PADX,lay_.dhead.bottom,right,std::max<int>(lay_.dhead.bottom,lay_.h-38)};
+    lay_.det_rows = std::max(0,(int)(lay_.detail.bottom-lay_.detail.top)/RH);
+    lay_.status = {PADX,lay_.h-28,right,lay_.h-6};
+    add({right-114,y,right-60,y+BAR},Hit::DetailUp,0,L"上一页");
+    add({right-54,y,right,y+BAR},Hit::DetailDown,0,L"下一页");
+    const TRow* row = selected_row();
+    detail_offset_ = std::clamp(detail_offset_,0,row ? std::max(0,(int)row->recent.size()-lay_.det_rows) : 0);
+    modal_start_ = regs_.size();
+    if (settings_)
+    {
+        const int sw = std::min(680,lay_.w-24), sh = std::min(560,lay_.h-24);
+        const int sx = (lay_.w-sw)/2, sy = (lay_.h-sh)/2;
+        lay_.modal = {sx,sy,sx+sw,sy+sh};
+        lay_.modal_body = {sx+16,sy+56,sx+sw-16,sy+sh-66};
+        settings_max_ = std::max(0,414-(int)(lay_.modal_body.bottom-lay_.modal_body.top));
+        settings_offset_ = std::clamp(settings_offset_,0,settings_max_);
+        const int content_y = lay_.modal_body.top-settings_offset_;
+        const int rx = sx+130, bw = (sw-162-24)/4;
+        for (int i=0;i<6;++i) lay_.labels[i] = {sx+24,content_y+i*40,rx-12,content_y+i*40+32};
+        auto control = [&](int row,int col,Hit hit,int arg,const wchar_t* label) {
+            const int x=rx+col*(bw+8), yy=content_y+row*40;
+            add({x,yy,x+bw,yy+32},hit,arg,label);
+        };
+        control(0,0,Hit::ThemeDark,0,L"深色"); control(0,1,Hit::ThemeLight,0,L"浅色");
+        control(1,0,Hit::BgPick,0,L"选择图片"); control(1,1,Hit::BgClear,0,L"清除背景");
+        const wchar_t* fits[]={L"填充",L"适应",L"平铺"};
+        for(int i=0;i<3;++i) control(2,i,Hit::Fit,i,fits[i]);
+        const wchar_t* dims[]={L"0%",L"25%",L"50%",L"75%"};
+        const wchar_t* tints[]={L"0%",L"35%",L"65%",L"85%"};
+        const wchar_t* glass[]={L"不透明",L"30%",L"60%",L"90%"};
+        for(int i=0;i<4;++i) {control(3,i,Hit::Dim,i,dims[i]); control(4,i,Hit::Tint,i,tints[i]); control(5,i,Hit::Glass,i,glass[i]);}
+        lay_.bg_path = {sx+24,content_y+240,sx+sw-24,content_y+262};
+        lay_.license = {sx+24,content_y+272,sx+sw-24,content_y+296};
+        lay_.device = {sx+24,content_y+300,sx+sw-24,content_y+324};
+        add({rx,content_y+338,sx+sw-24,content_y+370},Hit::LicInput,0);
+        const wchar_t* actions[]={L"激活",L"复制设备码",L"清除授权"};
+        const Hit hits[]={Hit::LicActivate,Hit::LicCopy,Hit::LicClear};
+        for(int i=0;i<3;++i) add({rx+i*(bw+8),content_y+382,rx+i*(bw+8)+bw,content_y+414},hits[i],0,actions[i]);
+        lay_.notice = {sx+24,sy+sh-56,sx+sw-130,sy+sh-12};
+        add({sx+sw-112,sy+sh-46,sx+sw-24,sy+sh-14},Hit::SetClose,0,L"完成");
+    }
+    if (edit_)
+    {
+        const Region* r = settings_ ? region(Hit::LicInput,0) : nullptr;
+        const bool visible = r && r->rc.top >= lay_.modal_body.top && r->rc.bottom <= lay_.modal_body.bottom;
+        if (visible) SetWindowPos(edit_,nullptr,pixels(r->rc.left),pixels(r->rc.top),
+            pixels(r->rc.right)-pixels(r->rc.left),pixels(r->rc.bottom)-pixels(r->rc.top),SWP_NOZORDER|SWP_NOACTIVATE);
+        if (!visible && GetFocus()==edit_) SetFocus(hwnd_);
+        ShowWindow(edit_,visible ? SW_SHOWNA : SW_HIDE);
+    }
 }
-
 Rgb App::panel_at(const RECT& rc, Rgb base) const
 {
-    if (!bg_ || prefs_.panel_tint <= 0) return base;
-    Rgb avg = bg_avg(bg_, rc, lay_.w, lay_.h, prefs_.bg_fit, base);
-    return blend_safe(base, avg, prefs_.panel_tint / 100.0);
+    if (!bg_ || prefs_.panel_tint<=0) return base;
+    for (const auto& item:panel_colors_)
+        if (EqualRect(&item.rc,&rc) && item.base==base) return item.color;
+    const Rgb color=blend_safe(base,bg_avg(bg_.get(),rc,lay_.w,lay_.h,prefs_.bg_fit,base),prefs_.panel_tint/100.0);
+    panel_colors_.push_back({rc,base,color});
+    return color;
 }
-
-// ===========================================================================
-//  交互
-// ===========================================================================
-
-Hit App::pick(int x, int y, int* arg) const
+const Region* App::region(Hit hit,int arg) const
 {
-    // 后登记的优先（设置面板盖在上面）
-    for (auto it = regs_.rbegin(); it != regs_.rend(); ++it)
-    {
-        if (it->hit == Hit::None) continue;
-        if (x >= it->rc.left && x < it->rc.right && y >= it->rc.top && y < it->rc.bottom)
-        {
-            if (arg) *arg = it->arg;
-            return it->hit;
-        }
-    }
-    if (arg) *arg = 0;
-    return Hit::None;
-}
-
-const Region* App::region(Hit h, int arg) const
-{
-    for (const Region& r : regs_)
-        if (r.hit == h && r.arg == arg) return &r;
+    for(const auto& r:regs_) if(r.hit==hit && r.arg==arg) return &r;
     return nullptr;
 }
-
-void App::on_move(int x, int y)
+const TRow* App::selected_row() const
 {
-    int a = 0;
-    Hit h = pick(x, y, &a);
-    if (h == Hit::TeamRow)
+    if (sel_side_<0 || sel_row_<0) return nullptr;
+    const auto& rows=sel_side_==0 ? snap_.mine : snap_.foes;
+    return sel_row_<(int)rows.size() ? &rows[sel_row_] : nullptr;
+}
+void App::sync_selection()
+{
+    if(selected_id_.empty()) return;
+    const auto& rows=sel_side_==0 ? snap_.mine : snap_.foes;
+    for(size_t i=0;i<rows.size();++i) if(rows[i].uuid==selected_id_)
+    {sel_row_=(int)i; return;}
+    sel_side_=sel_row_=-1; selected_id_.clear(); detail_offset_=0;
+}
+bool App::enabled(Hit hit,int arg) const
+{
+    if(hit==Hit::None) return false;
+    if(hit==Hit::BtnRefresh) return !busy_.load();
+    if(hit==Hit::BgClear) return !prefs_.bg_image.empty();
+    if(hit==Hit::LicClear) return !key_.empty();
+    if(hit==Hit::TeamRow)
     {
-        SetCursor(hand_);
-        if (hot_ != h || hot_arg_ != a) { hot_ = h; hot_arg_ = a; InvalidateRect(hwnd_, nullptr, FALSE); }
-        return;
+        const auto& rows=arg/100==0 ? snap_.mine : snap_.foes;
+        return arg%100<(int)rows.size();
     }
-    SetCursor(h == Hit::None ? arrow_ : hand_);
-    if (hot_ != h || hot_arg_ != a)
+    const TRow* row=selected_row();
+    if(hit==Hit::DetailUp) return row && (sel_side_==0 || activated_) && detail_offset_>0;
+    if(hit==Hit::DetailDown) return row && (sel_side_==0 || activated_) && lay_.det_rows>0 && detail_offset_+lay_.det_rows<(int)row->recent.size();
+    return true;
+}
+bool App::selected(Hit hit,int arg) const
+{
+    const int dims[]={0,25,50,75},tints[]={0,35,65,85},glass[]={0,30,60,90};
+    switch(hit)
     {
-        hot_ = h;
-        hot_arg_ = a;
-        InvalidateRect(hwnd_, nullptr, FALSE);
+    case Hit::ThemeDark:return prefs_.theme==theme::Name::Dark;
+    case Hit::ThemeLight:return prefs_.theme==theme::Name::Light;
+    case Hit::Fit:return prefs_.bg_fit==(arg==0?"cover":arg==1?"contain":"tile");
+    case Hit::Dim:return prefs_.bg_dim==dims[arg];
+    case Hit::Tint:return prefs_.panel_tint==tints[arg];
+    case Hit::Glass:return prefs_.glass==glass[arg];
+    default:return false;
     }
 }
-
-void App::on_click(int x, int y)
+Hit App::pick(int x,int y,int* arg) const
 {
-    int a = 0;
-    Hit h = pick(x, y, &a);
-
-    switch (h)
+    const size_t begin=settings_?modal_start_:0, end=settings_?regs_.size():modal_start_;
+    if(arg) *arg=0;
+    for(size_t i=begin;i<end;++i)
     {
-    case Hit::BtnRefresh:
-        kick(true);
-        break;
-
+        const auto& r=regs_[i];
+        if(settings_ && r.hit!=Hit::SetClose && !contains(lay_.modal_body,x,y)) continue;
+        if(contains(r.rc,x,y) && enabled(r.hit,r.arg)) {if(arg)*arg=r.arg; return r.hit;}
+    }
+    return Hit::None;
+}
+void App::invalidate(Hit hit,int arg)
+{
+    if(const auto* r=region(hit,arg))
+    {
+        RECT rc{pixels(r->rc.left)-2,pixels(r->rc.top)-2,pixels(r->rc.right)+2,pixels(r->rc.bottom)+2};
+        InvalidateRect(hwnd_,&rc,FALSE);
+    }
+}
+void App::focus_control(Hit hit,int arg)
+{
+    invalidate(focus_,focus_arg_); focus_=hit; focus_arg_=arg;
+    if(settings_ && hit!=Hit::SetClose)
+    {
+        const Region* r=region(hit,arg);
+        if(r)
+        {
+            if(r->rc.top<lay_.modal_body.top) settings_offset_-=lay_.modal_body.top-r->rc.top;
+            else if(r->rc.bottom>lay_.modal_body.bottom) settings_offset_+=r->rc.bottom-lay_.modal_body.bottom;
+            layout(); InvalidateRect(hwnd_,nullptr,FALSE);
+        }
+    }
+    SetFocus(hit==Hit::LicInput && settings_ ? edit_:hwnd_);
+    invalidate(hit,arg);
+}
+void App::focus_next(bool backwards)
+{
+    std::vector<const Region*> choices;
+    const size_t begin=settings_?modal_start_:0,end=settings_?regs_.size():modal_start_;
+    int current=-1;
+    for(size_t i=begin;i<end;++i) if(enabled(regs_[i].hit,regs_[i].arg))
+    {
+        if(regs_[i].hit==focus_ && regs_[i].arg==focus_arg_) current=(int)choices.size();
+        choices.push_back(&regs_[i]);
+    }
+    if(choices.empty()) return;
+    const int count=(int)choices.size();
+    const int next=current<0 ? (backwards?count-1:0) : (current+(backwards?-1:1)+count)%count;
+    const Hit hit=choices[next]->hit; const int arg=choices[next]->arg;
+    focus_control(hit,arg);
+}
+void App::on_move(int x,int y)
+{
+    TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,hwnd_,0}; TrackMouseEvent(&track);
+    int arg=0; const Hit hit=pick(x,y,&arg);
+    if(hit!=hot_ || arg!=hot_arg_)
+    {
+        invalidate(hot_,hot_arg_); hot_=hit; hot_arg_=arg; invalidate(hit,arg);
+    }
+    SetCursor(hit==Hit::None ? arrow_:hand_);
+}
+void App::on_click(int x,int y)
+{
+    int arg=0; const Hit hit=pick(x,y,&arg);
+    if(hit!=Hit::None) activate(hit,arg);
+}
+void App::scroll_detail(int lines)
+{
+    if(settings_)
+    {
+        settings_offset_=std::clamp(settings_offset_+lines*20,0,settings_max_);
+        layout(); InvalidateRect(hwnd_,nullptr,FALSE); return;
+    }
+    const TRow* row=selected_row();
+    if(!row || (sel_side_==1 && !activated_)) return;
+    detail_offset_=std::clamp(detail_offset_+lines,0,std::max(0,(int)row->recent.size()-lay_.det_rows));
+    InvalidateRect(hwnd_,nullptr,FALSE);
+}
+void App::on_key(int vk)
+{
+    if(vk==VK_TAB) {focus_next((GetKeyState(VK_SHIFT)&0x8000)!=0); return;}
+    if(vk==VK_ESCAPE) {if(settings_) open_settings(false); return;}
+    if(vk==VK_RETURN || vk==VK_SPACE)
+    {
+        if(settings_ && GetFocus()==edit_) activate(Hit::LicActivate);
+        else activate(focus_,focus_arg_);
+        return;
+    }
+    if(vk==VK_F5 && !settings_) activate(Hit::BtnRefresh);
+    if(vk==VK_PRIOR) scroll_detail(-std::max(1,lay_.det_rows));
+    if(vk==VK_NEXT) scroll_detail(std::max(1,lay_.det_rows));
+    if(vk==VK_UP) scroll_detail(-1);
+    if(vk==VK_DOWN) scroll_detail(1);
+}
+void App::activate(Hit hit,int arg)
+{
+    if(!enabled(hit,arg)) return;
+    // 所有入口都使用当前界面的命中列表，防止隐藏控件被键盘触发。
+    const Region* target=region(hit,arg);
+    if(!target) return;
+    const size_t index=(size_t)(target-regs_.data());
+    if(settings_ ? index<modal_start_ : index>=modal_start_) return;
+    switch(hit)
+    {
+    case Hit::BtnRefresh: kick(true); break;
     case Hit::BtnElevate:
-        ShellExecuteW(nullptr, L"runas", L"cmd.exe",
-                      L"/c net session >nul 2>&1", nullptr, SW_HIDE);
-        set_toast(L"已请求提权，若弹窗请确认");
+    {
+        wchar_t path[32768]{};
+        const DWORD n=GetModuleFileNameW(nullptr,path,32768);
+        if(!n || n>=32768) {set_toast(L"无法取得程序路径"); break;}
+        if((INT_PTR)ShellExecuteW(hwnd_,L"runas",path,nullptr,nullptr,SW_SHOWNORMAL)>32)
+            PostMessageW(hwnd_,WM_CLOSE,0,0);
+        else set_toast(L"未完成提权，当前窗口继续运行");
         break;
-
-    case Hit::BtnLogs:
-        open_logs();
-        break;
-
+    }
+    case Hit::BtnLogs: open_logs(); break;
     case Hit::BtnSettings:
-    case Hit::PanelSettings:
-        open_settings(true);
-        break;
-
-    case Hit::SetClose:
-        open_settings(false);
-        break;
-
+    case Hit::PanelSettings: open_settings(true); break;
+    case Hit::SetClose: open_settings(false); break;
     case Hit::ThemeDark:
-        prefs_.theme = theme::Name::Dark;
-        save_prefs();
-        apply_prefs();
-        layout();
-        break;
-
     case Hit::ThemeLight:
-        prefs_.theme = theme::Name::Light;
-        save_prefs();
-        apply_prefs();
-        layout();
-        break;
-
+        prefs_.theme=hit==Hit::ThemeDark?theme::Name::Dark:theme::Name::Light;
+        save_prefs(); apply_prefs(); break;
     case Hit::BgPick:
     {
-        wchar_t buf[MAX_PATH] = L"";
-        OPENFILENAMEW ofn{};
-        ofn.lStructSize = sizeof(ofn);
-        ofn.hwndOwner   = hwnd_;
-        ofn.lpstrFilter = L"图片\0*.png;*.jpg;*.jpeg;*.bmp;*.gif\0所有文件\0*.*\0";
-        ofn.lpstrFile   = buf;
-        ofn.nMaxFile    = MAX_PATH;
-        ofn.Flags       = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
-        if (GetOpenFileNameW(&ofn))
+        // 动态加载系统对话框，沿用现有链接配置。
+        HMODULE module=LoadLibraryExW(L"comdlg32.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+        const auto choose=module ? reinterpret_cast<BOOL (WINAPI*)(LPOPENFILENAMEW)>(
+            GetProcAddress(module,"GetOpenFileNameW")) : nullptr;
+        wchar_t path[32768]{};
+        OPENFILENAMEW dialog{};
+        dialog.lStructSize=sizeof(dialog); dialog.hwndOwner=hwnd_;
+        dialog.lpstrFilter=L"图片\0*.png;*.jpg;*.jpeg;*.bmp;*.gif\0所有文件\0*.*\0";
+        dialog.lpstrFile=path; dialog.nMaxFile=32768;
+        dialog.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
+        if(choose && choose(&dialog))
         {
-            prefs_.bg_image = w_to_u8(buf);
-            save_prefs();
-            reload_bg();
-            InvalidateRect(hwnd_, nullptr, FALSE);
+            gd::Bitmap* image=nullptr;
+            if(bg_load(path,&image))
+            {
+                bg_.reset(image); prefs_.bg_image=w_to_u8(path);
+                panel_colors_.clear(); save_prefs();
+            }
+            else set_toast(L"无法读取这张图片，已保留原背景");
         }
+        else if(!choose) set_toast(L"无法打开图片选择窗口");
+        if(module) FreeLibrary(module);
         break;
     }
-
     case Hit::BgClear:
-        prefs_.bg_image.clear();
-        save_prefs();
-        reload_bg();
-        InvalidateRect(hwnd_, nullptr, FALSE);
-        break;
-
+        prefs_.bg_image.clear(); bg_.reset(); panel_colors_.clear(); save_prefs(); break;
     case Hit::Fit:
-        prefs_.bg_fit = (a == 0) ? "cover" : (a == 1 ? "contain" : "tile");
-        save_prefs();
-        InvalidateRect(hwnd_, nullptr, FALSE);
-        break;
-
+        prefs_.bg_fit=arg==0?"cover":arg==1?"contain":"tile";
+        panel_colors_.clear(); save_prefs(); break;
     case Hit::Dim:
-    {
-        const int v[4] = { 0, 25, 50, 75 };
-        prefs_.bg_dim = v[std::max(0, std::min(3, a))];
-        save_prefs();
-        InvalidateRect(hwnd_, nullptr, FALSE);
-        break;
-    }
-
+    {const int values[]={0,25,50,75}; prefs_.bg_dim=values[arg]; save_prefs(); break;}
     case Hit::Tint:
-    {
-        const int v[4] = { 0, 35, 65, 85 };
-        prefs_.panel_tint = v[std::max(0, std::min(3, a))];
-        save_prefs();
-        InvalidateRect(hwnd_, nullptr, FALSE);
-        break;
-    }
-
+    {const int values[]={0,35,65,85}; prefs_.panel_tint=values[arg]; panel_colors_.clear(); save_prefs(); break;}
     case Hit::Glass:
-    {
-        const int v[4] = { 0, 30, 60, 90 };
-        prefs_.glass = v[std::max(0, std::min(3, a))];
-        save_prefs();
-        apply_prefs();
-        break;
-    }
-
-    case Hit::LicInput:
-        lic_focus_ = true;
-        InvalidateRect(hwnd_, nullptr, FALSE);
-        break;
-
+    {const int values[]={0,30,60,90}; prefs_.glass=values[arg]; save_prefs(); apply_prefs(); break;}
+    case Hit::LicInput: focus_control(hit); break;
     case Hit::LicActivate:
     {
-        std::string k = w_to_u8(lic_buf_);
-        if (k.empty()) { set_toast(L"请先输入卡密"); break; }
-
-        License v = verify_local(k);
-        if (v.ok)
+        wchar_t input[65]{}; GetWindowTextW(edit_,input,65);
+        const std::string key=w_to_u8(input);
+        if(key.empty()) {set_toast(L"请先输入卡密"); break;}
+        License value=verify_local(key);
+        if(value.ok)
         {
-            lic_       = v;
-            activated_ = true;
-            key_       = k;
-            act_at_    = fmt_local(now_unix());
-            save_lic();
-            set_toast(L"激活成功：" + lic_line());
-            LOGI("卡密激活成功：%s", k.c_str());
+            lic_=value; activated_=true; key_=key;
+            if(!value.device_code.empty()) dev_=value.device_code;
+            act_at_=fmt_local(now_unix()); save_lic();
+            set_toast(L"激活成功："+lic_line());
+            LOGI("卡密激活成功");
         }
         else
         {
-            activated_ = false;
-            std::wstring why = v.reason.empty() ? L"卡密或设备码不匹配"
-                                                : W(v.reason);
-            set_toast(L"激活失败：" + why, 3600);
-            LOGW("卡密激活失败：%s", v.reason.c_str());
+            // 输入失败不覆盖先前仍有效的授权。
+            set_toast(L"激活失败："+W(value.reason.empty()?"卡密或设备码不匹配":value.reason),4000);
         }
-        InvalidateRect(hwnd_, nullptr, FALSE);
         break;
     }
-
     case Hit::LicCopy:
-        if (OpenClipboard(hwnd_))
+    {
+        const std::wstring device=W(dev_);
+        const size_t bytes=(device.size()+1)*sizeof(wchar_t);
+        HGLOBAL memory=GlobalAlloc(GMEM_MOVEABLE,bytes);
+        bool copied=false;
+        if(memory)
         {
-            EmptyClipboard();
-            std::wstring d = W(dev_);
-            size_t n = (d.size() + 1) * sizeof(wchar_t);
-            HGLOBAL hm = GlobalAlloc(GMEM_MOVEABLE, n);
-            if (hm)
+            void* data=GlobalLock(memory);
+            if(data)
             {
-                void* p = GlobalLock(hm);
-                memcpy(p, d.c_str(), n);
-                GlobalUnlock(hm);
-                SetClipboardData(CF_UNICODETEXT, hm);
+                std::memcpy(data,device.c_str(),bytes); GlobalUnlock(memory);
+                if(OpenClipboard(hwnd_))
+                {
+                    if(EmptyClipboard() && SetClipboardData(CF_UNICODETEXT,memory)) copied=true;
+                    CloseClipboard();
+                }
             }
-            CloseClipboard();
-            set_toast(L"设备码已复制：" + d);
+            if(!copied) GlobalFree(memory);
         }
+        set_toast(copied?L"设备码已复制":L"复制失败，请稍后重试");
         break;
-
+    }
     case Hit::LicClear:
-        key_.clear();
-        act_at_.clear();
-        activated_ = false;
-        lic_ = License{};
-        {
-            std::wstring p = pwstat_dir() + L"\\license.json";
-            DeleteFileW(p.c_str());
-        }
-        set_toast(L"已清除本机授权");
-        InvalidateRect(hwnd_, nullptr, FALSE);
-        break;
-
+    {
+        const std::wstring path=pwstat_dir()+L"\\license.json";
+        if(!DeleteFileW(path.c_str()) && GetLastError()!=ERROR_FILE_NOT_FOUND)
+        {set_toast(L"清除失败：无法删除本机授权文件"); break;}
+        key_.clear(); act_at_.clear(); activated_=false; lic_=License{}; dev_=dev_v2_;
+        SetWindowTextW(edit_,L""); set_toast(L"已清除本机授权"); break;
+    }
     case Hit::TeamRow:
-    {
-        int side = a / 100, row = a % 100;
-        sel_side_ = side;
-        sel_row_  = row;
-        InvalidateRect(hwnd_, nullptr, FALSE);
+        sel_side_=arg/100; sel_row_=arg%100; detail_offset_=0;
+        if(const TRow* row=selected_row()) selected_id_=row->uuid;
         break;
+    case Hit::DetailUp: scroll_detail(-std::max(1,lay_.det_rows)); break;
+    case Hit::DetailDown: scroll_detail(std::max(1,lay_.det_rows)); break;
+    default:break;
     }
-
-    default:
-        break;
-    }
+    InvalidateRect(hwnd_,nullptr,FALSE);
 }
-
-void App::on_key(int vk)
-{
-    if (!lic_focus_) return;
-    if (vk == VK_ESCAPE) { lic_focus_ = false; return; }
-    if (vk == VK_RETURN) { on_click(0, 0); return; }
-    if (vk == VK_BACK)
-    {
-        if (!lic_buf_.empty()) lic_buf_.pop_back();
-        InvalidateRect(hwnd_, nullptr, FALSE);
-    }
-}
-
-// ===========================================================================
-//  消息泵
-// ===========================================================================
-
 void App::kick(bool force)
 {
     if (busy_.load() && !force) return;
@@ -716,87 +693,131 @@ void App::kick(bool force)
     busy_ = true;
     if (th_.joinable()) th_.join();
     th_ = std::thread([this] { work(); });
+    InvalidateRect(hwnd_,nullptr,FALSE);
 }
-
-LRESULT App::dispatch(UINT msg, WPARAM wp, LPARAM lp)
+LRESULT App::dispatch(UINT msg,WPARAM wp,LPARAM lp)
 {
-    switch (msg)
+    switch(msg)
     {
     case WM_PAINT:
     {
-        PAINTSTRUCT ps{};
-        HDC dc = BeginPaint(hwnd_, &ps);
-        RECT cr{};
-        GetClientRect(hwnd_, &cr);
-        paint(dc, cr.right, cr.bottom);
-        EndPaint(hwnd_, &ps);
-        return 0;
+        PAINTSTRUCT ps{}; HDC dc=BeginPaint(hwnd_,&ps);
+        RECT client{}; GetClientRect(hwnd_,&client);
+        paint(dc,client.right,client.bottom);
+        EndPaint(hwnd_,&ps); return 0;
     }
-
-    case WM_ERASEBKGND:
-        return 1;
-
+    case WM_ERASEBKGND:return 1;
     case WM_SIZE:
-        layout();
-        InvalidateRect(hwnd_, nullptr, FALSE);
+        if(wp!=SIZE_MINIMIZED) {layout(); InvalidateRect(hwnd_,nullptr,FALSE);}
         return 0;
-
+    case WM_DPICHANGED:
+    {
+        dpi_=HIWORD(wp); if(!dpi_) dpi_=96;
+        const RECT& rc=*reinterpret_cast<RECT*>(lp);
+        update_edit();
+        SetWindowPos(hwnd_,nullptr,rc.left,rc.top,rc.right-rc.left,rc.bottom-rc.top,SWP_NOZORDER|SWP_NOACTIVATE);
+        layout(); InvalidateRect(hwnd_,nullptr,FALSE); return 0;
+    }
     case WM_GETMINMAXINFO:
     {
-        auto* mmi = reinterpret_cast<MINMAXINFO*>(lp);
-        RECT rc{ 0, 0, MIN_W, MIN_H };
-        AdjustWindowRectEx(&rc, WS_OVERLAPPEDWINDOW, FALSE, 0);
-        mmi->ptMinTrackSize.x = rc.right - rc.left;
-        mmi->ptMinTrackSize.y = rc.bottom - rc.top;
+        auto* info=reinterpret_cast<MINMAXINFO*>(lp);
+        RECT rc{0,0,pixels(MIN_W),pixels(MIN_H)}; adjust_rect(rc,dpi_);
+        MONITORINFO monitor{}; monitor.cbSize = sizeof(monitor);
+        if(GetMonitorInfoW(MonitorFromWindow(hwnd_,MONITOR_DEFAULTTONEAREST),&monitor))
+        {
+            info->ptMinTrackSize.x=std::min(rc.right-rc.left,monitor.rcWork.right-monitor.rcWork.left);
+            info->ptMinTrackSize.y=std::min(rc.bottom-rc.top,monitor.rcWork.bottom-monitor.rcWork.top);
+        }
+        else {info->ptMinTrackSize.x=rc.right-rc.left; info->ptMinTrackSize.y=rc.bottom-rc.top;}
         return 0;
     }
-
-    case WM_MOUSEMOVE:
-        on_move(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
-        return 0;
-
+    case WM_MOUSEMOVE: on_move(logical(GET_X_LPARAM(lp)),logical(GET_Y_LPARAM(lp))); return 0;
+    case WM_MOUSELEAVE: invalidate(hot_,hot_arg_); hot_=Hit::None; return 0;
+    case WM_SETCURSOR:
+        if(LOWORD(lp)==HTCLIENT)
+        {
+            POINT p{}; GetCursorPos(&p); ScreenToClient(hwnd_,&p);
+            SetCursor(pick(logical(p.x),logical(p.y),nullptr)==Hit::None?arrow_:hand_); return TRUE;
+        }
+        break;
     case WM_LBUTTONDOWN:
-        on_click(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
-        return 0;
-
-    case WM_CHAR:
-        if (lic_focus_)
-        {
-            wchar_t c = (wchar_t)wp;
-            if (c >= 32 && lic_buf_.size() < 64)
-            {
-                lic_buf_ += (wchar_t)towupper(c);
-                InvalidateRect(hwnd_, nullptr, FALSE);
-            }
-        }
-        return 0;
-
-    case WM_KEYDOWN:
-        on_key((int)wp);
-        return 0;
-
-    case WM_TIMER:
-        if (wp == 1) kick(false);
-        else if (wp == 2) kick(false);
-        else if (wp == 3 && !toast_.empty() && now_unix_ms() > toast_at_)
-        {
-            toast_.clear();
-            InvalidateRect(hwnd_, nullptr, FALSE);
-        }
-        return 0;
-
-    case WM_DATA:
-        on_incoming();
-        return 0;
-
-    case WM_DESTROY:
-        stop_ = true;
-        PostQuitMessage(0);
+    {
+        const int x=logical(GET_X_LPARAM(lp)), y=logical(GET_Y_LPARAM(lp));
+        pressed_=pick(x,y,&pressed_arg_);
+        if(pressed_!=Hit::None)
+        {focus_control(pressed_,pressed_arg_); SetCapture(hwnd_); invalidate(pressed_,pressed_arg_);}
+        else {SetFocus(hwnd_); invalidate(focus_,focus_arg_); focus_=Hit::None;}
         return 0;
     }
-    return DefWindowProcW(hwnd_, msg, wp, lp);
+    case WM_LBUTTONUP:
+    {
+        const Hit pressed=pressed_; const int arg=pressed_arg_;
+        pressed_=Hit::None; if(GetCapture()==hwnd_) ReleaseCapture(); invalidate(pressed,arg);
+        int released_arg=0;
+        const int x=logical(GET_X_LPARAM(lp)), y=logical(GET_Y_LPARAM(lp));
+        const Hit released=pick(x,y,&released_arg);
+        if(pressed!=Hit::None && released==pressed && released_arg==arg) on_click(x,y);
+        return 0;
+    }
+    case WM_CAPTURECHANGED: invalidate(pressed_,pressed_arg_); pressed_=Hit::None; return 0;
+    case WM_MOUSEWHEEL:
+    {
+        POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)}; ScreenToClient(hwnd_,&p);
+        if(settings_ || contains(lay_.detail,logical(p.x),logical(p.y)))
+        {
+            wheel_delta_+=GET_WHEEL_DELTA_WPARAM(wp);
+            const int steps=wheel_delta_/WHEEL_DELTA; wheel_delta_%=WHEEL_DELTA;
+            if(steps) scroll_detail(-steps*3);
+        }
+        return 0;
+    }
+    case WM_KEYDOWN:on_key((int)wp); return 0;
+    case WM_SETFOCUS:
+    case WM_KILLFOCUS:invalidate(focus_,focus_arg_); return 0;
+    case WM_COMMAND:
+        if(reinterpret_cast<HWND>(lp)==edit_ && HIWORD(wp)==EN_SETFOCUS)
+        {invalidate(focus_,focus_arg_); focus_=Hit::LicInput; focus_arg_=0;}
+        return 0;
+    case WM_CTLCOLOREDIT:
+        if(reinterpret_cast<HWND>(lp)==edit_)
+        {
+            HDC dc=reinterpret_cast<HDC>(wp);
+            SetTextColor(dc,native_color(pal_.TEXT)); SetBkColor(dc,native_color(pal_.PANEL_ALT));
+            return reinterpret_cast<LRESULT>(edit_brush_);
+        }
+        break;
+    case WM_TIMER:
+        if(wp==1 || wp==2) kick(false);
+        else if(wp==3 && !toast_.empty() && monotonic_ms()>=toast_at_)
+        {toast_.clear(); InvalidateRect(hwnd_,nullptr,FALSE);}
+        return 0;
+    case WM_DATA:
+    {
+        // 保留按玩家身份的 UI 选择；数据接收函数本身不改动。
+        const int side=sel_side_;
+        on_incoming();
+        if(!selected_id_.empty()) sel_side_=side;
+        sync_selection();
+        if(focus_==Hit::TeamRow)
+        {
+            if(sel_side_>=0 && sel_row_>=0) focus_arg_=sel_side_*100+sel_row_;
+            else focus_=Hit::None;
+        }
+        layout();
+        return 0;
+    }
+    case WM_DESTROY:
+        stop_=true;
+        KillTimer(hwnd_,1); KillTimer(hwnd_,2); KillTimer(hwnd_,3);
+        PostQuitMessage(0); return 0;
+    case WM_NCDESTROY:
+    {
+        const HWND window=hwnd_;
+        SetWindowLongPtrW(window,GWLP_USERDATA,0);
+        edit_=nullptr;
+        return DefWindowProcW(window,msg,wp,lp);
+    }
+    }
+    return DefWindowProcW(hwnd_,msg,wp,lp);
 }
-
-// ---------------------------------------------------------------------------
-}  // namespace ui
-}  // namespace csbox
+} } // namespace csbox::ui

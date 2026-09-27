@@ -9,12 +9,18 @@
 // ---------------------------------------------------------------------------
 #pragma once
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h>
-#include <gdiplus.h>
 
 #include <atomic>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -105,7 +111,7 @@ enum class Hit
     Glass,          // arg: 0..3
     LicInput, LicActivate, LicCopy, LicClear,
     TeamRow,        // arg: side*100 + row
-    PanelSettings,
+    PanelSettings, DetailUp, DetailDown,
 };
 
 struct Region
@@ -113,6 +119,7 @@ struct Region
     RECT rc{};
     Hit  hit = Hit::None;
     int  arg = 0;
+    std::wstring label;
 };
 
 // ===========================================================================
@@ -174,6 +181,7 @@ private:
     {
         int  w = DEF_W, h = DEF_H;
         RECT top{}, procs{}, info{}, mine{}, foes{}, dtitle{}, dhead{}, status{};
+        RECT detail{}, modal{}, modal_body{}, labels[6]{}, bg_path{}, license{}, device{}, notice{};
         int  det_rows = 0;
     };
     void layout();
@@ -195,6 +203,18 @@ private:
     void on_move(int x, int y);
     void on_click(int x, int y);
     void on_key(int vk);
+    void activate(Hit hit, int arg = 0);
+    bool enabled(Hit hit, int arg = 0) const;
+    bool selected(Hit hit, int arg) const;
+    void focus_control(Hit hit, int arg = 0);
+    void focus_next(bool backwards);
+    void scroll_detail(int lines);
+    const TRow* selected_row() const;
+    void sync_selection();
+    void update_edit();
+    int pixels(int logical) const;
+    int logical(int physical) const;
+    void invalidate(Hit hit, int arg = 0);
     Hit  pick(int x, int y, int* arg) const;
     const Region* region(Hit h, int arg) const;
 
@@ -233,10 +253,21 @@ private:
     theme::Palette      pal_{};
     std::vector<Region> regs_;
 
-    std::vector<RECT> mine_rc_, foe_rc_, det_rc_;
+    size_t modal_start_ = 0;
+    UINT dpi_ = 96;
+    HWND edit_ = nullptr;
+    HFONT edit_font_ = nullptr;
+    HBRUSH edit_brush_ = nullptr;
+    Hit focus_ = Hit::None, pressed_ = Hit::None;
+    int focus_arg_ = 0, pressed_arg_ = 0;
+    int detail_offset_ = 0, wheel_delta_ = 0;
+    int settings_offset_ = 0, settings_max_ = 0;
+    std::string selected_id_;
+    struct PanelColor { RECT rc; Rgb base, color; };
+    mutable std::vector<PanelColor> panel_colors_;
 
     Canvas      canvas_;
-    gd::Bitmap* bg_ = nullptr;
+    std::unique_ptr<gd::Bitmap> bg_;
 
     Snap       snap_;
     std::mutex mu_;
@@ -261,8 +292,6 @@ private:
     std::string  dev_v1_;       // v1 格式设备码，老卡密按它比对
     std::string  dev_v2_;       // v2 格式设备码
     std::string  act_at_;
-    std::wstring lic_buf_;
-    bool         lic_focus_ = false;
 
     std::wstring toast_;
     int64_t      toast_at_ = 0;

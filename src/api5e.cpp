@@ -267,6 +267,9 @@ static Json player_row(const Json& p)
     row["level_name"]       = Json(li["level_name"].as_str());
     row["origin_elo"]       = Json(five_e_to_double(li["origin_elo"]));
     row["change_elo"]       = Json(five_e_to_double(li["change_elo"]));
+    // ★ 服务端同时给 rating 与 rating2，取值不同。完美侧的同类问题已实测确认
+    //   （平台 RT 是 pw_rating 而非 rating），5E 这边等价字段还没拿到 5E 登录态实拍，
+    //   界面 RT 暂时仍取 rating；哪天能对上 5E 客户端显示的 RT，就改成对应的那个。
     row["rating"]           = Json(five_e_to_double(f["rating"]));
     row["rating2"]          = Json(five_e_to_double(f["rating2"]));
     row["rws"]              = Json(five_e_to_double(f["rws"]));

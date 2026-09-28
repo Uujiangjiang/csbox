@@ -4,7 +4,7 @@
 ;   "C:\Users\Uu\AppData\Local\Programs\Inno Setup 6\ISCC.exe" setup.iss
 ;
 ; 产物：
-;   D:\ds\CS Box C++\dist\CS Box-安装程序.exe
+;   D:\ds\CS Box C++\dist\CSBox安装程序1.0.10.exe
 ;
 ; 与 Python 版 setup.iss 的差异
 ; ----------------------------
@@ -15,10 +15,17 @@
 ; * 无 Python 运行时、无隐藏导入、无 --onefile 解包 —— 启动是即时的。
 
 #define AppName "CS Box"
-#define AppVersion "1.09"
+; 发版时这三个版本号要一起改（另外别忘了 src/app.cpp 的 VERSION
+; 和 resources/app.rc 的四段号）：
+;   AppVersion          两位号，显示名 / AppVerName 用
+;   AppVer              三位号，只进安装包文件名
+;   VersionInfoVersion  四段号，安装包属性页的「文件版本」
+#define AppVersion "1.10"
+#define AppVer "1.0.10"
 #define AppExe "CSBox.exe"
 #define AppPublisher "CS Box"
-#define SrcDir "D:\ds\CS Box C++"
+; 打包取哪份产物：C++ 重写版就在本目录（旧版 Python 工程在上一级）。
+#define SrcDir "D:\ds\CS Box C++\pwbox-refactor-ui"
 
 [Setup]
 AppId={{A7F3C2E1-8D4B-4E6A-9C15-3B8F7D2A6E90}
@@ -31,7 +38,7 @@ DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 AllowNoIcons=yes
 OutputDir={#SrcDir}\dist
-OutputBaseFilename={#AppName}-安装程序
+OutputBaseFilename=CSBox安装程序{#AppVer}
 SetupIconFile={#SrcDir}\resources\app.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
@@ -42,7 +49,7 @@ PrivilegesRequired=lowest
 MinVersion=10.0
 DisableDirPage=no
 DisableReadyMemo=no
-VersionInfoVersion=1.0.9.0
+VersionInfoVersion=1.0.10.0
 VersionInfoDescription={#AppName} 安装程序
 VersionInfoProductName={#AppName}
 

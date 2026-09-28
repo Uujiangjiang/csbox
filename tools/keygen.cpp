@@ -3,19 +3,17 @@
 // 卖家专用工具。⚠ 不要把它放进主程序的发布包。
 //
 // 用法：
-//   keygen.exe                              显示本机设备码（v1 / v2）
-//   keygen.exe <设备码>                     为该设备发 1 张 v2 永久卡
+//   keygen.exe                              显示本机设备码
+//   keygen.exe <设备码>                     为该设备发 1 张临时卡
 //   keygen.exe <设备码> -n 5                连发 5 张
 //   keygen.exe <设备码> --serial 100        起始序号 100
-//   keygen.exe <设备码> --trial 30          30 天试用卡
-//   keygen.exe <设备码> --annual 1          1 年年卡
-//   keygen.exe <设备码> --v1                发旧版（24 字符）格式
+//   keygen.exe <设备码> --month 1           月卡 N 个月
+//   keygen.exe <设备码> --annual 1          年卡 N 年
 //   keygen.exe --decode <卡密>              只看卡密内容，不校验设备
 //   keygen.exe --check  <卡密> <设备码>     校验这张卡属于谁 / 是否有效
 //
-// 设备码来自主程序「设置」里显示的那串：
-//   v2 形如 837E7D-8B79E5（12 位十六进制）
-//   v1 形如 EA67-D504     （8 位十六进制）
+// 设备码来自主程序「设置」里显示的那串：v2 形如 837E7D-8B79E5（12 位十六进制）。
+// 旧版 v1 卡密（24 字符、绑 8 位设备码）已于本版停用，发卡器不再签发。
 
 #include "../src/base.h"
 #include "../src/crypto.h"
@@ -42,12 +40,11 @@ static void usage()
         "  keygen.exe <设备码> --annual 1          年卡 N 年（1..15）\n"
         "  keygen.exe <设备码> -n 5                连发 5 张\n"
         "  keygen.exe <设备码> --serial 100        起始序号 100\n"
-        "  keygen.exe <设备码> --v1                发旧版 24 字符格式（永久，仅历史卡）\n"
         "  keygen.exe --decode <卡密>              查看卡密内容\n"
         "  keygen.exe --check <卡密> <设备码>      校验卡密\n"
         "\n"
         "设备码取自主程序「设置」页显示的那一串。\n"
-        "永久卡已停止签发。\n");
+        "永久卡已停止签发；旧版 v1 卡密（24 字符）已停用，这里也不签发。\n");
 }
 
 // 把 -n / --serial / --trial 这类需要数值的参数取出来
@@ -82,7 +79,6 @@ int wmain(int argc, wchar_t** argv)
         std::string ser = w_to_u8(di.serial);
         printf("  本机序列号   %s（来源 %s）\n", ser.c_str(), w_to_u8(di.source).c_str());
         printf("  v2 设备码    %s\n", device_code_v2(ser).c_str());
-        printf("  v1 设备码    %s\n", device_code_v1(ser).c_str());
         printf("\n  用 keygen.exe <设备码> 给客户发卡。\n");
         return 0;
     }
@@ -132,15 +128,12 @@ int wmain(int argc, wchar_t** argv)
         std::vector<uint8_t> dev = device_from_code(code, v);
         if (dev.empty())
         {
-            printf("给定的设备码 %s 与卡密格式不符（%s 需要 %s 位十六进制）\n",
-                   code.c_str(), version_name(v),
-                   v == LicVersion::V1 ? "8" : "12");
+            printf("给定的设备码 %s 与卡密格式不符（%s 需要 12 位十六进制）\n",
+                   code.c_str(), version_name(v));
             return 1;
         }
         std::string h = hex_encode(dev, true);
-        std::string norm = (v == LicVersion::V1)
-                         ? (h.substr(0, 4) + "-" + h.substr(4, 4))
-                         : (h.substr(0, 6) + "-" + h.substr(6, 6));
+        std::string norm = h.substr(0, 6) + "-" + h.substr(6, 6);
         printf("比对   %s -> %s\n", code.c_str(), norm.c_str());
         if (norm == p.need_device)
             printf("结果   匹配 ✓\n");
@@ -154,7 +147,6 @@ int wmain(int argc, wchar_t** argv)
     int count = 1, serial = 1;
     // 默认发临时卡：永久卡已停发，临时卡是最小单位，万一漏指定参数损失也最小
     uint8_t flags = (uint8_t)((int(LicKind::Temp) << 4) | 0x00);
-    bool as_v1 = false;
     std::string kind_note = format("临时卡 %d 分钟", TEMP_MINUTES);
 
     for (int i = 2; i < argc; ++i)
@@ -198,10 +190,6 @@ int wmain(int argc, wchar_t** argv)
             flags = (uint8_t)((int(LicKind::Annual) << 4) | (years & 0x0F));
             kind_note = format("年卡 %d 年", years);
         }
-        else if (a == "--v1")
-        {
-            as_v1 = true;
-        }
         else if (a == "-h" || a == "--help")
         {
             usage();
@@ -215,11 +203,6 @@ int wmain(int argc, wchar_t** argv)
         }
     }
 
-    if (as_v1 && flags != (uint8_t)((int(LicKind::Temp) << 4)))
-    {
-        printf("旧版格式不带授权类型，--month / --annual 只能配合 v2 使用\n");
-        return 2;
-    }
     if (count < 1 || count > 5000)
     {
         printf("一次最多发 5000 张\n");
@@ -230,25 +213,18 @@ int wmain(int argc, wchar_t** argv)
         printf("起始序号要在 0..65535 之间\n");
         return 2;
     }
-    if (as_v1 && serial > 255)
-    {
-        printf("旧版格式序号只有 1 字节（0..255）\n");
-        return 2;
-    }
 
-    LicVersion v = as_v1 ? LicVersion::V1 : LicVersion::V2;
+    LicVersion v = LicVersion::V2;
     std::vector<uint8_t> dev = device_from_code(code, v);
     if (dev.empty())
     {
         printf("设备码格式不对：%s\n", code.c_str());
-        printf("  %s 需要 %s 位十六进制（可带分隔符）\n",
-               version_name(v), as_v1 ? "8" : "12");
+        printf("  %s 需要 12 位十六进制（可带分隔符）\n", version_name(v));
         return 2;
     }
 
     std::string h = hex_encode(dev, true);
-    std::string norm = as_v1 ? (h.substr(0, 4) + "-" + h.substr(4, 4))
-                             : (h.substr(0, 6) + "-" + h.substr(6, 6));
+    std::string norm = h.substr(0, 6) + "-" + h.substr(6, 6);
 
     printf("================================================================\n");
     printf("  CS Box 发卡\n");
@@ -261,8 +237,7 @@ int wmain(int argc, wchar_t** argv)
     for (int i = 0; i < count; ++i)
     {
         int sn = serial + i;
-        std::string k = as_v1 ? key_from_device_v1(dev, sn)
-                              : key_from_device_v2(dev, sn, flags);
+        std::string k = key_from_device_v2(dev, sn, flags);
         printf("  #%-4d   %s\n", sn, k.c_str());
     }
 

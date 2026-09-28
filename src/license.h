@@ -1,11 +1,11 @@
 // CS Box C++ 版 · 卡密（离线授权）
 //
-// 两套格式并存，靠字符数自动分派：
-//   24 字符 -> v1（Python 版 cardlic.py 的历史格式，老卡继续可用）
-//   32 字符 -> v2（重写版，20 字节 payload+mac，Crockford Base32）
+// 只认一种格式：
+//   32 字符 -> v2（20 字节 payload+mac，Crockford Base32）
 //
-// v1 与 v2 用两套独立密钥、两套独立设备哈希盐。同一块主板在两版下会
-// 算出**不同**的设备码，这是刻意设计，防止跨版本混用。
+// v1（24 字符，Python 版 cardlic.py 的历史格式）已于本版停用：
+// 解析时按字符数识别出来就直接拒，不给任何校验机会。设备码相关函数留了
+// v1 的形参只为让历史 license.json 能被读出来显示，不再参与校验。
 //
 // 设计文档见 docs/license-v2.md
 // 权威参照实现见 tools/lic_ref.py（C++ 结果与它不一致就是 C++ 错了）
@@ -34,6 +34,8 @@ inline constexpr int YEAR_MINUTES  = 365 * DAY_MINUTES;
 
 // ------------------------------------------------------------------ 类型
 
+// V1 已停用：留着枚举值只为识别历史 license.json 并给出「请换新卡」的提示，
+// 不会再有任何通过校验的 License 带这个版本。
 enum class LicVersion { None = 0, V1 = 1, V2 = 2 };
 
 // flags 高 4 位的编号空间（0..15）。0 是旧"永久卡"占用的编号，
@@ -44,7 +46,7 @@ enum class LicKind
     Temp    = 1,   // 临时卡：固定 40 分钟，arg 位保留（当前忽略）
     Monthly = 2,   // 月卡：arg = 月数（1..15）
     Annual  = 3,   // 年卡：arg = 年数（1..15）
-    Legacy  = 9,   // v1 老卡的"永久"，不属于 flags 编码，仅内部标记
+    Legacy  = 9,   // v1 老卡的"永久"（仅历史标记，v1 已停用故不会出现）
 };
 
 struct License
@@ -55,7 +57,7 @@ struct License
     uint8_t     flags    = 0;
     LicKind     kind     = LicKind::Retired;
     int         kind_arg = 0;
-    int         minutes  = 0;        // 有效时长（分钟）；0 = 不过期（仅 v1 老卡）
+    int         minutes  = 0;        // 有效时长（分钟）；0 = 不过期（v1 停用后不再出现）
 
     std::string reason;              // 失败原因（中文，可直接显示给用户）
     std::string need_device;         // 卡密绑定的设备码（设备不匹配时填入）
@@ -64,14 +66,11 @@ struct License
 
 // ------------------------------------------------------------------ 设备码
 
-// v1 设备码：XXXX-XXXX（8 位十六进制）
-std::string device_code_v1(const std::string& serial);
-
-// v2 设备码：XXXXXX-XXXXXX（12 位十六进制）
+// v2 设备码：XXXXXX-XXXXXX（12 位十六进制）。这是唯一在用的设备码格式，
+// 主界面「设置」页显示的、发卡器签发的都是它。
 std::string device_code_v2(const std::string& serial);
 
 // 原始设备哈希（对拍用）
-std::vector<uint8_t> device_hash_v1(const std::string& serial);
 std::vector<uint8_t> device_hash_v2(const std::string& serial);
 
 // 设备码文本 -> 设备哈希字节。
@@ -88,19 +87,17 @@ std::string normalize_v2(const std::string& text);
 // v1：只保留 [A-Za-z2-7] -> 大写
 std::string normalize_v1(const std::string& text);
 
-// 插入分隔符：v2 按 8 一组，v1 按 6 一组
+// 插入分隔符：按 8 一组
 std::string format_v2(const std::string& body);
-std::string format_v1(const std::string& body);
 
 // ------------------------------------------------------------------ 生成
 //
 // 发卡器专用。主程序不调用（并且 C++ 主程序里也不应链入这个路径的调用者）。
+// v1 的生成入口已随停用一并移除：发卡器只能签发 v2 卡。
 
-std::string generate_v1(const std::string& serial, int serial_no);
 std::string generate_v2(const std::string& serial, int serial_no, uint8_t flags = 0);
 
-// 直接按设备哈希字节发卡。发卡器走这两个（它只有设备码，拿不到主板序列号）。
-std::string key_from_device_v1(const std::vector<uint8_t>& dev, int serial_no);
+// 直接按设备哈希字节发卡。发卡器走这个（它只有设备码，拿不到主板序列号）。
 std::string key_from_device_v2(const std::vector<uint8_t>& dev, int serial_no,
                                uint8_t flags = 0);
 

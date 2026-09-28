@@ -1,0 +1,162 @@
+[
+  {
+    "note": "v2 卡密#1",
+    "deviceCode": "3A00BD-857A3C",
+    "serial": 1,
+    "flags": 0,
+    "key": "08X01FC5-F8Y02000-4H3EKK8X-004V7FYT",
+    "devHex": "3A00BD857A3C"
+  },
+  {
+    "note": "v2 卡密#2",
+    "deviceCode": "3A00BD-857A3C",
+    "serial": 2,
+    "flags": 0,
+    "key": "08X01FC5-F8Y04000-75W16P51-T5HZSR4P",
+    "devHex": "3A00BD857A3C"
+  },
+  {
+    "note": "v2 卡密#1",
+    "deviceCode": "866446-61F1EC",
+    "serial": 1,
+    "flags": 0,
+    "key": "0A368HK1-Y7P02000-AY47VEKS-RM5PNSXN",
+    "devHex": "86644661F1EC"
+  },
+  {
+    "note": "v2 卡密#2",
+    "deviceCode": "866446-61F1EC",
+    "serial": 2,
+    "flags": 0,
+    "key": "0A368HK1-Y7P04000-MY58AH2D-1YESNG13",
+    "devHex": "86644661F1EC"
+  },
+  {
+    "note": "v2 卡密#1",
+    "deviceCode": "1FD333-99DE49",
+    "serial": 1,
+    "flags": 0,
+    "key": "08FX6CWS-VS4G2000-KNAF5GT2-WJ9KQKAV",
+    "devHex": "1FD33399DE49"
+  },
+  {
+    "note": "v2 卡密#2",
+    "deviceCode": "1FD333-99DE49",
+    "serial": 2,
+    "flags": 0,
+    "key": "08FX6CWS-VS4G4000-1QB4NFCD-5V5Q9V3Q",
+    "devHex": "1FD33399DE49"
+  },
+  {
+    "note": "v2 卡密#1",
+    "deviceCode": "AFA185-462AAB",
+    "serial": 1,
+    "flags": 0,
+    "key": "0AQT31A6-5ANG2000-65YGAW1Z-X5HZVJTA",
+    "devHex": "AFA185462AAB"
+  },
+  {
+    "note": "v2 卡密#2",
+    "deviceCode": "AFA185-462AAB",
+    "serial": 2,
+    "flags": 0,
+    "key": "0AQT31A6-5ANG4000-0S5CZ90F-FKQ6PFTF",
+    "devHex": "AFA185462AAB"
+  },
+  {
+    "note": "v2 卡密#1",
+    "deviceCode": "DDE942-ADDFE5",
+    "serial": 1,
+    "flags": 0,
+    "key": "0BEYJGND-VZJG2000-1TQ04AM9-ZBRJR4KS",
+    "devHex": "DDE942ADDFE5"
+  },
+  {
+    "note": "v2 卡密#2",
+    "deviceCode": "DDE942-ADDFE5",
+    "serial": 2,
+    "flags": 0,
+    "key": "0BEYJGND-VZJG4000-CVMTY4E7-6V4WJ197",
+    "devHex": "DDE942ADDFE5"
+  },
+  {
+    "note": "v2 卡密#1",
+    "deviceCode": "4165B6-C57FA3",
+    "serial": 1,
+    "flags": 0,
+    "key": "090PBDP5-FYHG2000-6JGXGN8E-QS8ZA6M3",
+    "devHex": "4165B6C57FA3"
+  },
+  {
+    "note": "v2 卡密#2",
+    "deviceCode": "4165B6-C57FA3",
+    "serial": 2,
+    "flags": 0,
+    "key": "090PBDP5-FYHG4000-H0R2SDJ0-B4Y924WX",
+    "devHex": "4165B6C57FA3"
+  },
+  {
+    "note": "临时卡 40 分钟",
+    "deviceCode": "3A00BD-857A3C",
+    "serial": 1,
+    "flags": 16,
+    "key": "08X01FC5-F8Y0200G-SGQTNSK3-B5ADDCV4",
+    "devHex": "3A00BD857A3C"
+  },
+  {
+    "note": "月卡 1 个月",
+    "deviceCode": "3A00BD-857A3C",
+    "serial": 7,
+    "flags": 33,
+    "key": "08X01FC5-F8Y0E011-PGT86VQ4-76VE4230",
+    "devHex": "3A00BD857A3C"
+  },
+  {
+    "note": "年卡 1 年",
+    "deviceCode": "3A00BD-857A3C",
+    "serial": 7,
+    "flags": 49,
+    "key": "08X01FC5-F8Y0E01H-J8CPGRFM-NY70EZ00",
+    "devHex": "3A00BD857A3C"
+  },
+  {
+    "note": "月卡 15 个月",
+    "deviceCode": "3A00BD-857A3C",
+    "serial": 7,
+    "flags": 47,
+    "key": "08X01FC5-F8Y0E01F-CVHFW0ME-96V760S1",
+    "devHex": "3A00BD857A3C"
+  },
+  {
+    "note": "本机临时卡",
+    "deviceCode": "837E7D-8B79E5",
+    "serial": 1,
+    "flags": 16,
+    "key": "0A1QWZCB-F7JG200G-R6TPXFFA-0P82QQNQ",
+    "devHex": "837E7D8B79E5"
+  },
+  {
+    "note": "本机年卡 15 年（序号上界）",
+    "deviceCode": "837E7D-8B79E5",
+    "serial": 65535,
+    "flags": 63,
+    "key": "0A1QWZCB-F7JZZZSZ-08J0B33T-3JFK5SBM",
+    "devHex": "837E7D8B79E5"
+  },
+  {
+    "note": "全零设备码（边界）",
+    "deviceCode": "000000-000000",
+    "serial": 0,
+    "flags": 31,
+    "key": "08000000-0000000Z-0TEYAV7B-H6TA9TGR",
+    "devHex": "000000000000"
+  },
+  {
+    "note": "全 F 设备码",
+    "deviceCode": "FFFFFF-FFFFFF",
+    "serial": 42,
+    "flags": 34,
+    "key": "0BZZZZZZ-ZZZJM012-SW04FW53-D1NPPGBT",
+    "devHex": "FFFFFFFFFFFF"
+  }
+]

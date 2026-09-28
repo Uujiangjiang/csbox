@@ -10,7 +10,9 @@
 #include "device.h"
 
 namespace csbox { namespace ui {
-const wchar_t* VERSION = L"1.09";
+// 界面右上角显示的版本号；改这里要连同 resources\app.rc、resources\app.manifest、
+// setup.iss 的 #define AppVersion 一起改
+const wchar_t* VERSION = L"1.10";
 const Col TEAM_COLS[] = {
     {L"玩家",118,0,false}, {L"封禁",80,0,false},
     {L"当前",44,1,false}, {L"最高",44,1,false},
@@ -137,12 +139,8 @@ void App::set_toast(const std::wstring& s, int ms)
 void App::load_lic()
 {
     DeviceInfo di = detect_device();
-    // 两代设备码格式并存：老卡密（v1）绑的是 8 位码，新卡密（v2）绑的是 12 位码。
-    // 这里两个都算出来，界面按用户手上那张卡密的版本显示对应格式，
-    // 免得拿旧卡密的人看到一串对不上的码。
-    std::string sn = w_to_u8(di.serial);
-    dev_v1_ = device_code_v1(sn);
-    dev_v2_ = device_code_v2(sn);
+    // 只认 v2 设备码（12 位）：v1 老卡已停用，不再为它准备第二套码。
+    dev_v2_ = device_code_v2(w_to_u8(di.serial));
     dev_    = dev_v2_;
 
     std::wstring p = pwstat_dir() + L"\\license.json";
@@ -154,16 +152,26 @@ void App::load_lic()
 
     key_    = j["key"].as_str();
     act_at_ = j["activated_at"].as_str();
-    std::string saved_dev = j["device"].as_str();
-
-    // 界面上的设备码按卡密自己的版本格式化，跟用户手上的卡密对得上。
-    // 没卡密的场合退回 v2。
-    if (!saved_dev.empty() && saved_dev.size() <= 9) dev_ = dev_v1_;
 
     if (!key_.empty())
     {
-        // verify_local 内部会按卡密版本（v1/v2）算出对应的设备码并比对，
-        // 不匹配时直接返回 ok=false + 中文原因，这里不用再判一次。
+        // 旧版（v1，24 字符）卡密已停用：本地存着也不放行，顺手清掉，
+        // 免得用户每次启动都看到一条「卡密无效」却不知道换哪去。
+        License old = parse(key_);
+        if (old.reason.find("已停用") != std::string::npos)
+        {
+            LOGW("本地存的是旧版卡密（v1），已停用，清除本地授权记录");
+            lic_       = old;
+            activated_ = false;
+            key_.clear();
+            act_at_.clear();
+            dev_ = dev_v2_;
+            save_lic();
+            return;
+        }
+
+        // verify_local 内部会算出本机设备码并比对，不匹配时直接返回
+        // ok=false + 中文原因，这里不用再判一次。
         lic_       = verify_local(key_);
         activated_ = lic_.ok;
         if (!lic_.device_code.empty())
@@ -197,12 +205,15 @@ std::wstring App::lic_line() const
         std::wstring s = L"已激活";
         std::wstring k = W(std::string(kind_name(lic_.kind)));
         if (!k.empty()) s += L" · " + k;
-        // v1 老卡没有时长概念（minutes = 0），不显示
+        // v1 老卡已停用，能走到这里的卡一定带时长（临时 40 分钟 / 月 / 年）
         if (lic_.minutes > 0)
             s += L" · " + W(duration_text(lic_.minutes));
         return s;
     }
     if (key_.empty()) return L"未激活";
+    // 卡密被拒时把具体原因显示出来（例如「旧版卡密（v1）已停用」），
+    // 只说「卡密无效」用户不知道该换什么卡
+    if (!lic_.reason.empty()) return W(lic_.reason);
     return L"卡密无效";
 }
 

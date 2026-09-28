@@ -32,14 +32,7 @@ std::vector<uint8_t> make_secret(const uint8_t* k, const std::string& salt)
     return sha256(raw);
 }
 
-const std::vector<uint8_t>& secret_v1()
-{
-    static const std::vector<uint8_t> s = [] {
-        const auto k = CS_KEY({SEC_LIC_K_V1});
-        return make_secret(k.data(), CS_STR(SEC_LIC_SALT_V1));
-    }();
-    return s;
-}
+// v1 签名密钥已随停用一起下线（v1 卡不再有解析分支，留着是死数据）
 
 const std::vector<uint8_t>& secret_v2()
 {
@@ -71,27 +64,14 @@ License fail(const std::string& reason)
 
 // ================================================================== 设备码
 
-std::vector<uint8_t> device_hash_v1(const std::string& serial)
-{
-    std::string inp = CS_STR(SEC_LIC_DEV_SALT_V1) + norm_serial(serial);
-    std::vector<uint8_t> d = sha256(inp);
-    d.resize(4);
-    return d;
-}
-
+// v1 时代的 device_hash_v1 / device_code_v1 / format_v1 已随 v1 停用一并删除：
+// 老卡密不再参与校验，也没有任何调用点。
 std::vector<uint8_t> device_hash_v2(const std::string& serial)
 {
     std::string inp = CS_STR(SEC_LIC_DEV_SALT_V2) + norm_serial(serial);
     std::vector<uint8_t> d = sha256(inp);
     d.resize(V2_DEV_LEN);
     return d;
-}
-
-std::string device_code_v1(const std::string& serial)
-{
-    std::string h = hex_encode(device_hash_v1(serial), true);
-    if (h.size() < 8) return "";
-    return h.substr(0, 4) + "-" + h.substr(4, 4);
 }
 
 std::string device_code_v2(const std::string& serial)
@@ -142,31 +122,7 @@ std::string format_v2(const std::string& body)
     return out;
 }
 
-std::string format_v1(const std::string& body)
-{
-    std::string out;
-    for (size_t i = 0; i < body.size(); i += 6)
-    {
-        if (i) out.push_back('-');
-        out += body.substr(i, 6);
-    }
-    return out;
-}
-
 // ================================================================== 生成
-
-std::string key_from_device_v1(const std::vector<uint8_t>& dev, int serial_no)
-{
-    if (dev.size() != 4) return "";
-    std::vector<uint8_t> payload = dev;
-    payload.push_back((uint8_t)(serial_no & 0xFF));
-
-    std::vector<uint8_t> mac = mac_of(secret_v1(), payload, 10);
-    std::vector<uint8_t> all = payload;
-    all.insert(all.end(), mac.begin(), mac.end());
-
-    return format_v1(b32_rfc4648_encode(all));
-}
 
 std::string key_from_device_v2(const std::vector<uint8_t>& dev, int serial_no,
                                uint8_t flags)
@@ -187,16 +143,13 @@ std::string key_from_device_v2(const std::vector<uint8_t>& dev, int serial_no,
     return format_v2(b32_crockford_encode(all));
 }
 
-std::string generate_v1(const std::string& serial, int serial_no)
-{
-    return key_from_device_v1(device_hash_v1(serial), serial_no);
-}
-
 std::string generate_v2(const std::string& serial, int serial_no, uint8_t flags)
 {
     return key_from_device_v2(device_hash_v2(serial), serial_no, flags);
 }
 
+// 设备码 -> 原始字节。参数 v 只为兼容老调用点保留：v1 已停用，
+// 传 V1 只是要求 8 位长度，不再有任何 v1 校验会走到这里。
 std::vector<uint8_t> device_from_code(const std::string& code, LicVersion v)
 {
     // 去掉分隔符后必须是纯十六进制，且长度正好够
@@ -299,56 +252,28 @@ License parse_v2(const std::string& key)
     return l;
 }
 
-License parse_v1(const std::string& key)
-{
-    std::string body = normalize_v1(key);
-    if ((int)body.size() != V1_CHARS)
-        return fail("卡密长度不对（v1 格式应为 24 位字符）");
-
-    std::vector<uint8_t> raw = b32_rfc4648_decode(body);
-    if (raw.size() < 15)
-        return fail("卡密内容长度异常");
-
-    std::vector<uint8_t> payload(raw.begin(), raw.begin() + 5);
-    std::vector<uint8_t> mac(raw.begin() + 5, raw.begin() + 15);
-    std::vector<uint8_t> want = mac_of(secret_v1(), payload, 10);
-    if (!ct_equal(want, mac))
-        return fail("卡密无效（签名校验不通过）");
-
-    License l;
-    l.ok       = true;
-    l.version  = LicVersion::V1;
-    l.serial   = payload[4];
-    l.flags    = 0;
-    l.kind     = LicKind::Legacy;    // v1 格式没有类型位，历史上只有"永久"这一种
-    l.kind_arg = 0;
-    l.minutes  = 0;                  // 0 = 不过期
-    l.reason.clear();
-
-    std::vector<uint8_t> dev(payload.begin(), payload.begin() + 4);
-    std::string h = hex_encode(dev, true);
-    if (h.size() >= 8)
-        l.need_device = h.substr(0, 4) + "-" + h.substr(4, 4);
-    return l;
-}
-
 } // namespace
 
 License parse(const std::string& key)
 {
+    // v1（24 字符）已停用：不再有任何校验分支，遇到就拒，理由单独给，
+    // 免得拿老卡的人以为是自己抄错了。
     if (normalize_v2(key).empty() && normalize_v1(key).empty())
         return fail("卡密为空");
 
-    // 按字符数分派：先看 v2（32），再看 v1（24）
     if ((int)normalize_v2(key).size() == V2_CHARS)
         return parse_v2(key);
     if ((int)normalize_v1(key).size() == V1_CHARS)
-        return parse_v1(key);
+    {
+        // 拒绝的理由写明，同时把版本标成 v1：日志/测试靠它区分「老卡」和「抄错」
+        License l = fail("旧版卡密（v1）已停用，请改用新版卡密");
+        l.version = LicVersion::V1;
+        return l;
+    }
 
     int n2 = (int)normalize_v2(key).size();
     int n1 = (int)normalize_v1(key).size();
-    return fail(format("卡密长度不对（识别到 %d/%d 位，应为 32 位新版或 24 位旧版）",
-                       n2, n1));
+    return fail(format("卡密长度不对（识别到 %d/%d 位，新版应为 32 位）", n2, n1));
 }
 
 // ================================================================== 校验
@@ -358,8 +283,7 @@ License verify(const std::string& key, const std::string& serial)
     License l = parse(key);
     if (!l.ok) return l;
 
-    std::string want = (l.version == LicVersion::V2) ? device_code_v2(serial)
-                                                    : device_code_v1(serial);
+    std::string want = device_code_v2(serial);
     l.device_code = want;
 
     if (!l.need_device.empty() && l.need_device != want)
@@ -380,11 +304,7 @@ License verify_local(const std::string& key)
 
     License l = verify(key, w_to_u8(di.serial));
     if (l.device_code.empty())
-    {
-        std::string s = w_to_u8(di.serial);
-        l.device_code = (l.version == LicVersion::V1) ? device_code_v1(s)
-                                                      : device_code_v2(s);
-    }
+        l.device_code = device_code_v2(w_to_u8(di.serial));
     return l;
 }
 
@@ -394,7 +314,9 @@ const char* version_name(LicVersion v)
 {
     switch (v)
     {
-        case LicVersion::V1: return "v1（旧版）";
+        // v1 已于本版停用：枚举值留着是为了让历史 license.json 能被识别并拒绝，
+        // 不会再有任何有效的 License 带着这个版本号返回。
+        case LicVersion::V1: return "v1（旧版·已停用）";
         case LicVersion::V2: return "v2（新版）";
         default:             return "未知";
     }

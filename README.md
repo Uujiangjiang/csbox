@@ -57,7 +57,7 @@ setup.iss   Inno Setup 安装脚本
 "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" setup.iss
 ```
 
-输出 `dist\CS Box-安装程序.exe`。`AppId` 与早期版本一致，覆盖安装不会在「应用和功能」里并排出现两条。
+输出 `dist\CSBox安装程序<版本号>.exe`（如 `dist\CSBox安装程序1.0.10.exe`）。`AppId` 与早期版本一致，覆盖安装不会在「应用和功能」里并排出现两条。
 
 ---
 

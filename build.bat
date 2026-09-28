@@ -213,6 +213,18 @@ if not "%E5A%"=="0" (
 )
 
 rem ---------------------------------------------------------- 卡密对拍 + 发卡器（控制台）
+rem ---------------------------------------------------------- RT parity (network)
+rem   program RT must equal platform RT; script kept ASCII-only
+echo.
+echo === RT parity check ===
+call "%ROOT%\tools\rt_verify.bat"
+set "RTV=%errorlevel%"
+echo.
+if not "%RTV%"=="0" (
+  echo   [!] RT parity FAILED
+  exit /b %RTV%
+)
+
 echo.
 echo === 编译 tools\lic_test.cpp ===
 g++ %CXXFLAGS% "%ROOT%\tools\lic_test.cpp" "%ROOT%\src\base.cpp" "%ROOT%\src\crypto.cpp" "%ROOT%\src\device.cpp" "%ROOT%\src\license.cpp" -o "%OUT%\lic_test.exe" %CONSOLE% %LIBS%

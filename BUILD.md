@@ -267,7 +267,9 @@ exe 编好之后：
 & "C:\Users\Uu\AppData\Local\Programs\Inno Setup 6\ISCC.exe" setup.iss
 ```
 
-产物：`D:\ds\CS Box C++\dist\CS Box-安装程序.exe`（约 2.4 MB，LZMA2 极限压缩）。
+产物：`D:\ds\CS Box C++\dist\CSBox安装程序1.0.10.exe`（约 2.4 MB，LZMA2 极限压缩）。
+文件名里的版本号取自 `setup.iss` 的 `#define AppVer`（三位号），改版本号时
+`AppVersion` / `AppVer` / `VersionInfoVersion` 三处一起改。
 
 `setup.iss` 的取舍：
 
@@ -281,12 +283,12 @@ exe 编好之后：
 静默安装验证（装到临时目录，不污染系统）：
 
 ```powershell
-Start-Process "dist\CS Box-安装程序.exe" -Wait -ArgumentList @(
+Start-Process "dist\CSBox安装程序1.0.10.exe" -Wait -ArgumentList @(
   "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=D:\ds\_inst_test","/NOICONS")
 ```
 
-装完直接起 `D:\ds\_inst_test\CSBox.exe`，顶栏应显示授权状态（旧卡显示「已激活 · 旧版永久卡」，
-新卡显示「已激活 · 临时卡 40 分钟」之类）。
+装完直接起 `D:\ds\_inst_test\CSBox.exe`，顶栏应显示授权状态（v1 老卡已于本版停用，
+须用 v2 卡，例如「已激活 · 临时卡 40 分钟」）。
 
 ### 开发用的截图工具
 

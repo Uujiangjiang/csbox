@@ -39,7 +39,7 @@ namespace ui {
 //  常量
 // ===========================================================================
 
-extern const wchar_t* VERSION;          // L"1.09"
+extern const wchar_t* VERSION;          // L"1.10"
 
 constexpr int DEF_W = 1280, DEF_H = 860;
 constexpr int MIN_W = 1020, MIN_H = 660;
@@ -289,8 +289,7 @@ private:
     bool         activated_ = false;
     std::string  key_;
     std::string  dev_;          // 展示用的设备码（v2 格式）
-    std::string  dev_v1_;       // v1 格式设备码，老卡密按它比对
-    std::string  dev_v2_;       // v2 格式设备码
+    std::string  dev_v2_;       // v2 设备码（12 位），唯一在用的格式
     std::string  act_at_;
 
     std::wstring toast_;

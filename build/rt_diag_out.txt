@@ -1,0 +1,429 @@
+﻿access_token: 有
+steamid     : 76561198970626337
+jt          : 有
+当前账号     : 76561198970626337
+
+----------------------------------------------------------------
+ current_season
+----------------------------------------------------------------
+当前赛季: [S25]
+
+----------------------------------------------------------------
+ 1) ladder-info-by-season 原始 JSON（平台自己的统计）
+----------------------------------------------------------------
+ok=1 code=0 err=
+{
+  "1v1_num": 6,
+  "1v1_total": 7,
+  "1v2_num": 2,
+  "1v2_total": 8,
+  "1v3_num": 1,
+  "1v3_total": 14,
+  "1v4_num": 0,
+  "1v4_total": 4,
+  "1v5_num": 0,
+  "1v5_total": 5,
+  "1vx_rate": 0.23684210999999999,
+  "1vx_rate_change": 0.015860736,
+  "adpr": 89.095240000000004,
+  "adpr_change": -0.90476226999999998,
+  "adpr_level": "B",
+  "adpr_total": 1871,
+  "alive_time": 18897,
+  "all_season_max_score": null,
+  "all_season_max_star": null,
+  "assist_kill_count": 99,
+  "assist_num": 106,
+  "awp_kill_total": 24,
+  "ban_status": 0,
+  "changed_stars": 0,
+  "curr_s_level": 0,
+  "curr_s_stars": 0,
+  "death_num": 353,
+  "dmg_armor_total": 5913,
+  "dmg_health_total": 41672,
+  "draw_num": 0,
+  "fill_gun_count": 131,
+  "fire_count_total": 1312,
+  "first_death_num": 62,
+  "first_hurt_num": 47,
+  "first_kill_num": 72,
+  "first_kill_win_round": 52,
+  "five_kill_num": 0,
+  "flash_assist_count": 7,
+  "flashbang_buy_total": 310,
+  "flashbang_flash_time_total": 159,
+  "flashbang_flash_total": 108,
+  "flashbang_kill_total": 0,
+  "flashbang_pickup_total": 17,
+  "flashbang_tf_total": 41,
+  "flashbang_throw_total": 117,
+  "four_kill_num": 6,
+  "grade_match_count": {
+    "1": 0,
+    "10": 0,
+    "11": 0,
+    "2": 0,
+    "3": 0,
+    "4": 0,
+    "5": 0,
+    "6": 0,
+    "7": 9,
+    "8": 1,
+    "9": 0
+  },
+  "grenade_buy_total": 204,
+  "grenade_cause_dmg_total": 1640,
+  "grenade_dmg_total": 1157,
+  "grenade_kill_total": 7,
+  "grenade_pickup_total": 8,
+  "grenade_td_total": 116,
+  "grenade_throw_total": 129,
+  "grenade_tk_total": 0,
+  "headshot_kill_num": 193,
+  "hit_count_total": 1312,
+  "hs_kill_level": "A",
+  "hs_kill_rate": 0.54624280000000003,
+  "hs_kill_rate_change": 0.0068488120000000001,
+  "id": "76561198970626337_S25",
+  "incendiary_buy_total": 211,
+  "incendiary_dmg_total": 478,
+  "incendiary_kill_total": 1,
+  "incendiary_pickup_total": 21,
+  "incendiary_td_total": 0,
+  "incendiary_throw_total": 172,
+  "incendiary_tk_total": 0,
+  "kast_total": 338,
+  "kd_change": 0.0067654849999999999,
+  "kill_num": 372,
+  "kill_round": 241,
+  "loss_round_count": 228,
+  "match_count": 21,
+  "match_count_v35": 21,
+  "match_count_v35_sba": 21,
+  "match_mvp_num": 3,
+  "max_score": null,
+  "max_star": null,
+  "max_star_devil_rank": 0,
+  "max_star_match": null,
+  "mvp_num": 62,
+  "online_time_total": 42574719,
+  "only_alive_count": 8,
+  "pistol_we_sum": 329.72662000000003,
+  "prev_s_level": 0,
+  "prev_s_stars": 0,
+  "pri_avg": 8.9613840000000007,
+  "pri_avg_change": -0.0056438445999999996,
+  "pri_avg_raw": 8.9613840000000007,
+  "pw_rating_avg": 1.1947619,
+  "pw_rating_avg_change": -0.0047379730000000004,
+  "pw_rating_ct_avg": 1.2285713,
+  "pw_rating_t_avg": 1.1242856999999999,
+  "rapid_stop_success_count": 765,
+  "rapid_stop_try_count": 1068,
+  "rating_avg": 0,
+  "rating_avg_change": 0,
+  "reaction_time_count": 261,
+  "reaction_time_total": 74974,
+  "round_count": 473,
+  "round_count_v35": 473,
+  "rws_avg": 11.450478,
+  "rws_avg_change": -0.25852394000000001,
+  "save_weapon_loss_round": 4,
+  "score": 1920,
+  "score_change": 24,
+  "season": "S25",
+  "season_show_name": "2026S3-临渊加冕",
+  "sm_hit_count": 1122,
+  "sm_shot_count": 6017,
+  "smoke_block_attack": 78,
+  "smoke_buy_total": 283,
+  "smoke_kill_total": 0,
+  "smoke_outfire_total": 0,
+  "smoke_pickup_total": 29,
+  "smoke_throw_total": 179,
+  "smoke_tk_total": 0,
+  "sniper_first_kill": 7,
+  "sniper_headshot_kill_num": 4,
+  "sniper_hold_round_count": 14,
+  "sniper_kill_num": 26,
+  "sniper_kill_round": 16,
+  "sniper_multiple_kill_round": 8,
+  "sniper_rapid_stop_success_count": 33,
+  "sniper_rapid_stop_try_count": 33,
+  "sniper_reaction_time_count": 22,
+  "sniper_reaction_time_total": 5843,
+  "ssg_kill_total": 2,
+  "steam_id": "76561198970626337",
+  "team_kill_num": 0,
+  "three_kill_num": 20,
+  "time_to_kill_count": 210,
+  "time_to_kill_total": 111014,
+  "trade_frag_count": 63,
+  "trade_frag_try_count": 181,
+  "trade_total": 79,
+  "two_kill_num": 73,
+  "update_time": 1790324519,
+  "user_id": "76561198970626337",
+  "win_dmg_health": 27358,
+  "win_level": "B",
+  "win_num": 12,
+  "win_rate": 0.57142859999999995,
+  "win_rate_change": 0.021428585,
+  "win_round_count": 245,
+  "win_round_kill": 263
+}
+
+----------------------------------------------------------------
+ 2) match-list 第一页原始 JSON（page_size=20）
+----------------------------------------------------------------
+ok=1 code=0 err=
+total=161 total_page=9 page=1 本页条数=20
+
+第一条原始 JSON:
+{
+  "1v1": "0",
+  "1v1_count": "0",
+  "1v2": "0",
+  "1v2_count": "0",
+  "1v3": "0",
+  "1v3_count": "3",
+  "1v4": "0",
+  "1v4_count": "0",
+  "1v5": "0",
+  "1v5_count": "0",
+  "adpr": "71",
+  "assist": "5",
+  "awp_kill_num": "0",
+  "camp": "3",
+  "create_time": "2026-09-25 16:21:59.549",
+  "date": "2026-09-25 15:49 - 16:21",
+  "death": "13",
+  "dmg_armor": "234",
+  "dmg_health": "1574",
+  "fire_count": "46",
+  "first_death": "1",
+  "first_kill": "1",
+  "five_kill": "0",
+  "flashbang_buy_num": "13",
+  "flashbang_flash_num": "4",
+  "flashbang_flash_time": "11",
+  "flashbang_kill_num": "0",
+  "flashbang_tf_num": "2",
+  "flashbang_throw_num": "10",
+  "four_kill": "1",
+  "grenade_buy_num": "11",
+  "grenade_dmg": "47",
+  "grenade_kill_num": "0",
+  "grenade_td_num": "0",
+  "grenade_throw_num": "6",
+  "grenade_tk_num": "0",
+  "headshot_hit_count": "13",
+  "headshot_kill_count": "11",
+  "hit_count": "46",
+  "incendiary_buy_num": "13",
+  "incendiary_dmg": "7",
+  "incendiary_kill_num": "1",
+  "incendiary_td_num": "0",
+  "incendiary_throw_num": "10",
+  "incendiary_tk_num": "0",
+  "is_green": "1",
+  "is_mvp": "0",
+  "is_team_up": 5,
+  "is_win": "1",
+  "kill": "16",
+  "map": {
+    "background": "https://img.wmpvp.com/pvp/8e/b2/8eb2c587c598092041bea4a9b34c438b1761552175.png",
+    "bp_camp": "https://img.wmpvp.com/pvp/be/41/be418830b46a246978f7f0d9acbb2bcf1754520958.png",
+    "bp_color": "https://img.wmpvp.com/pvp/35/c3/35c3d73e1e4ece13e5cc699f561368351724809321.png",
+    "bp_gray": "https://img.wmpvp.com/pvp/40/54/4054580e2a9490df9b71e62e3703f5cc1724809332.png",
+    "bp_ladder": "https://img.wmpvp.com/pvp/a0/cb/a0cbcf5e2865d1d0fbad60ed250447ae1754520951.png",
+    "bp_ladder_ban": "https://img.wmpvp.com/pvp/dd/e2/dde276438a2908b7cd1923bc1f5a731a1754520955.png",
+    "download_type": "0",
+    "id": "132",
+    "image": "https://img.wmpvp.com/pvp/05/fb/05fb5a802d7d22512bf78ac9527707ec1761552164.png",
+    "logo": "https://img.wmpvp.com/pvp/ce/15/ce15e99fb21d35eb326f62db27682caa1695855147.png",
+    "md5": "",
+    "name_cn": "炼狱小镇",
+    "name_en": "de_inferno",
+    "practice_type": "0",
+    "tips": "",
+    "url": "",
+    "workshop_id": "0"
+  },
+  "match": "9209055209740665228",
+  "match_name": "天梯绿色对局",
+  "match_num": null,
+  "match_result": {
+    "create_time": "2026-09-25 16:21:59.562",
+    "ct_win_times": "13",
+    "cup_id": null,
+    "date": "2026-09-25 16:21:55.867",
+    "game_mode": "1",
+    "game_type": "12",
+    "is_green": "1",
+    "lose_team_id": "200679564",
+    "map": "de_inferno",
+    "match": "9209055209740665228",
+    "match_start": {
+      "create_time": "2026-09-25 16:21:59.552",
+      "cup_id": null,
+      "date": "2026-09-25 15:49:40.427",
+      "game_mode": "1",
+      "game_type": "12",
+      "ip": "1931332305",
+      "map": "de_inferno",
+      "match": "9209055209740665228",
+      "ticket_id": "1001",
+      "update_time": "2026-09-25 16:21:59.552",
+      "zone_id": "604"
+    },
+    "t_win_times": "9",
+    "update_time": "2026-09-25 16:21:59.562",
+    "win_camp": "3",
+    "win_team_id": "180176652",
+    "zone_id": "604"
+  },
+  "mvp_count": "1",
+  "official_grade": null,
+  "online_time": "1977137",
+  "player_type": "0",
+  "pri": "8.8485",
+  "pri_ct": "10.6640",
+  "pri_t": "7.1239",
+  "pw_rating": "1.10",
+  "rating": "1.18",
+  "replay_available": false,
+  "replay_expired": false,
+  "replay_video_available": false,
+  "replay_video_expired": false,
+  "rws": "6.28",
+  "score": {
+    "changed_star_progress": null,
+    "changed_stars": "0",
+    "curr_s_level": "0",
+    "curr_s_stars": "0",
+    "devil_rank": 0,
+    "group_type": "2",
+    "keep_score": "0",
+    "match": "9209055209740665228",
+    "performance_score": "0",
+    "prev_s_level": "0",
+    "prev_s_stars": "0",
+    "score": "1920",
+    "score_change": "24",
+    "season": "S25",
+    "star_progress": null,
+    "steam_id": "76561198970626337",
+    "team_id": "180176652",
+    "timestamp": "1790324515",
+    "user_id": "76561198970626337"
+  },
+  "smoke_buy_num": "13",
+  "smoke_kill_num": "0",
+  "smoke_outfire_num": "0",
+  "smoke_throw_num": "3",
+  "smoke_tk_num": "0",
+  "ssg_kill_num": "0",
+  "status": "0",
+  "steam_id": "1010360609",
+  "steam_nick": "h0peQwQ",
+  "svr_id": "5",
+  "team_id": "180176652",
+  "team_kill": "0",
+  "three_kill": "0",
+  "trade_count": "3",
+  "trade_frag_count": "5",
+  "two_kill": "3",
+  "update_time": "2026-09-25 16:21:59.549",
+  "user_id": "76561198970626337"
+}
+
+----------------------------------------------------------------
+ 3) 逐条明细
+----------------------------------------------------------------
+#   create_time/date     season rating   pw_rating rws      adpr     is_win mode  
+0   2026-09-25 16:21:59  S25    1.180    1.100    6.280    71.000   1      天梯绿色对局
+1   2026-09-25 15:48:05  S25    0.900    1.040    10.730   69.000   1      天梯绿色对局
+2   2026-09-25 14:56:11  S25    0.800    0.800    10.080   60.000   1      天梯绿色对局
+3   2026-09-25 14:24:48  S25    0.590    0.690    5.920    48.000   0      天梯绿色对局
+4   2026-09-24 22:10:27  S25    0.720    0.950    8.910    74.000   1      天梯绿色对局
+5   2026-09-24 21:14:14  S25    0.890    1.180    6.750    90.000   0      天梯绿色对局
+6   2026-09-24 20:45:51  S25    1.010    1.110    10.210   84.000   1      天梯绿色对局
+7   2026-09-23 20:54:31  S25    1.710    1.900    19.220   144.000  1      天梯绿色对局
+8   2026-09-23 20:13:27  S25    0.990    1.170    10.340   85.000   0      天梯绿色对局
+9   2026-09-23 19:30:08  S25    1.050    0.990    12.570   71.000   1      天梯绿色对局
+10  2026-09-16 20:20:33  S25    0.810    1.150    9.680    100.000  0      天梯匹配
+11  2026-09-16 19:41:43  S25    1.460    1.600    18.320   120.000  1      天梯绿色对局
+12  2026-09-12 22:33:00  S25    1.600    1.680    17.540   124.000  1      天梯绿色对局
+13  2026-09-12 21:59:55  S25    1.110    1.340    10.360   101.000  0      天梯绿色对局
+14  2026-09-12 21:25:55  S25    1.080    1.160    7.080    90.000   0      天梯绿色对局
+15  2026-09-10 21:00:04  S25    1.320    1.200    13.980   82.000   1      天梯绿色对局
+16  2026-09-10 20:07:57  S25    0.840    1.050    10.000   84.000   0      天梯绿色对局
+17  2026-09-10 19:19:27  S25    1.900    1.640    18.430   121.000  1      天梯绿色对局
+18  2026-09-10 17:54:27  S25    1.530    1.550    18.510   121.000  1      天梯绿色对局
+19  2026-09-04 17:12:15  S25    0.580    0.880    9.380    65.000   0      天梯绿色对局
+
+rating==0 的条数: 0 / 20   pw_rating==0 的条数: 0 / 20
+
+----------------------------------------------------------------
+ 4) 各种口径的平均值
+----------------------------------------------------------------
+  原始序列(前8) rating  : 1.1800 0.9000 0.8000 0.5900 0.7200 0.8900 1.0100 1.7100 
+  原始序列(前8) pw_rating: 1.1000 1.0400 0.8000 0.6900 0.9500 1.1800 1.1100 1.9000 
+
+[rating 字段]
+  最近 5 场 avg(rating)     0.8380   (n=5)
+  最近 10 场 avg(rating)    0.9840   (n=10)
+  最近 20 场 avg(rating)    1.1035   (n=20)
+  本赛季(S25) avg(rating)   1.1035   (n=20)
+
+[pw_rating 字段]
+  最近 5 场 avg(pw_rating)  0.8380   (n=5)
+  最近 10 场 avg(pw_rating) 0.9840   (n=10)
+  最近 20 场 avg(pw_rating) 1.1035   (n=20)
+  本赛季(S25) avg(pw_rating) 1.2090   (n=20)
+
+  核对: 本赛季 n=20  sum(rating)=22.0700  sum(pw_rating)=24.1800
+
+[不排除 0 值时的 avg(rating)]
+  最近 20 场(含0)          1.1035   (n=20)
+
+----------------------------------------------------------------
+ 5) 现有实现给界面的值
+----------------------------------------------------------------
+season_rt(): rt=1.0900 matches=21 wins=12
+player_summary(n=5): avg_rt=0.8380  count=5
+player_summary(n=10): avg_rt=0.9840  count=10
+player_summary(n=20): avg_rt=1.1035  count=20
+
+平台官方: pw_rating_avg=1.1948  match_count=21  pw_rating_avg_change=-0.004738
+反推: 平台 1.1948 * 21 = 25.0900 ；我们 sum(rating)=22.0700 sum(pw_rating)=24.1800（各比平台少 1 场）
+
+第二页（page=2, size=20）本页 20 条：
+  #0   2026-09-04 16:37:47  S25    rating=0.820 pw_rating=0.910 天梯绿色对局
+  #1   2026-08-30 11:22:52  S24    rating=0.770 pw_rating=0.940 天梯绿色对局
+  #2   2026-08-30 06:49:19  S24    rating=0.310 pw_rating=0.570 天梯绿色对局
+  #3   2026-08-30 01:20:33  S24    rating=1.070 pw_rating=0.970 天梯绿色对局
+  #4   2026-08-26 13:33:41  S24    rating=0.260 pw_rating=0.410 天梯绿色对局
+  #5   2026-08-26 13:10:45  S24    rating=1.170 pw_rating=1.070 天梯绿色对局
+  #6   2026-08-26 11:18:38  S24    rating=0.960 pw_rating=1.120 天梯绿色对局
+  #7   2026-08-26 10:14:18  S24    rating=0.880 pw_rating=0.950 天梯绿色对局
+  #8   2026-08-26 08:47:41  S24    rating=0.930 pw_rating=1.060 天梯绿色对局
+  #9   2026-08-24 19:06:00  S24    rating=0.830 pw_rating=0.920 天梯绿色对局
+  #10  2026-08-24 16:30:48  S24    rating=1.320 pw_rating=1.360 天梯绿色对局
+  #11  2026-08-21 23:42:17  S24    rating=0.710 pw_rating=0.900 天梯绿色对局
+  #12  2026-08-21 20:52:48  S24    rating=0.440 pw_rating=0.710 天梯绿色对局
+  #13  2026-08-21 03:49:31  S24    rating=1.700 pw_rating=1.750 天梯绿色对局
+  #14  2026-08-21 03:28:18  S24    rating=0.990 pw_rating=1.040 天梯绿色对局
+  #15  2026-08-21 02:55:23  S24    rating=1.080 pw_rating=1.220 天梯绿色对局
+  #16  2026-08-21 01:52:17  S24    rating=0.400 pw_rating=0.580 天梯绿色对局
+  #17  2026-08-21 01:16:48  S24    rating=1.410 pw_rating=1.520 天梯绿色对局
+  #18  2026-08-21 00:39:15  S24    rating=0.850 pw_rating=1.040 天梯绿色对局
+  #19  2026-08-21 00:07:17  S24    rating=1.600 pw_rating=1.360 天梯绿色对局
+  第二页本赛季条数=1  sum(rating)=0.8200 sum(pw_rating)=0.9100
+  两页合计 21 场: avg(rating)=1.0900  avg(pw_rating)=1.1948
+  平台官方 pw_rating_avg = 1.1948
+
+match-list total=161（game_types=42, 12）
+

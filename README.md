@@ -90,5 +90,3 @@ Start-Process "dist\CSBox安装程序1.0.18.exe" -Wait -ArgumentList @(
 
 ---
 
-> ⚠ **本仓库含网关签名密钥，建议保持私有。**
-> 5E 网关的签名密钥在源码里，公开后可能被他人复用。

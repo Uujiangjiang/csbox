@@ -50,7 +50,9 @@ where windres >nul 2>nul && echo   windres  OK
 set "CXXFLAGS=-std=c++20 -O2 -municode -DUNICODE -D_UNICODE -DWINVER=0x0A00 -D_WIN32_WINNT=0x0A00 -Wall -Wextra -Wno-unused-parameter -Wno-cast-function-type -Wno-comment -Wno-unknown-pragmas"
 set "LDFLAGS=-s -static -static-libgcc -static-libstdc++ -mwindows"
 set "CONSOLE=-static -static-libgcc -static-libstdc++ -mconsole"
-set "LIBS=-lwinhttp -lgdiplus -lbcrypt -lwbemuuid -lole32 -loleaut32 -lcomctl32 -luxtheme -lshlwapi -lurlmon -lgdi32 -luser32 -lkernel32 -lpsapi"
+rem shell32/advapi32/comdlg32 必须显式带上：app.cpp 调 ShellExecuteW，
+rem base.cpp 走注册表 API；只在本脚本与 build-local.bat 保持同一份库列表。
+set "LIBS=-lwinhttp -lgdiplus -lbcrypt -lwbemuuid -lole32 -loleaut32 -lcomctl32 -luxtheme -lshlwapi -lurlmon -lgdi32 -luser32 -lkernel32 -lpsapi -lshell32 -ladvapi32 -lcomdlg32"
 
 rem ---------------------------------------------------------- 探针（控制台）
 echo.
@@ -212,34 +214,17 @@ if not "%E5A%"=="0" (
   exit /b %E5A%
 )
 
-rem ---------------------------------------------------------- 卡密对拍 + 发卡器（控制台）
+rem ---------------------------------------------------------- RT parity (network)
+rem   program RT must equal platform RT; script kept ASCII-only
 echo.
-echo === 编译 tools\lic_test.cpp ===
-g++ %CXXFLAGS% "%ROOT%\tools\lic_test.cpp" "%ROOT%\src\base.cpp" "%ROOT%\src\crypto.cpp" "%ROOT%\src\device.cpp" "%ROOT%\src\license.cpp" -o "%OUT%\lic_test.exe" %CONSOLE% %LIBS%
-if errorlevel 1 (
-  echo   [X] 卡密对拍测试编译失败
-  exit /b 1
+echo === RT parity check ===
+call "%ROOT%\tools\rt_verify.bat"
+set "RTV=%errorlevel%"
+echo.
+if not "%RTV%"=="0" (
+  echo   [!] RT parity FAILED
+  exit /b %RTV%
 )
-echo   [OK] dist\lic_test.exe
-
-echo.
-echo --- 运行卡密对拍 ---
-"%OUT%\lic_test.exe"
-set "LIC=%errorlevel%"
-echo.
-if not "%LIC%"=="0" (
-  echo   [!] 卡密对拍有 %LIC% 项不一致，先修好再继续
-  exit /b %LIC%
-)
-
-echo.
-echo === 编译 tools\keygen.cpp（发卡器）===
-g++ %CXXFLAGS% "%ROOT%\tools\keygen.cpp" "%ROOT%\src\base.cpp" "%ROOT%\src\crypto.cpp" "%ROOT%\src\device.cpp" "%ROOT%\src\license.cpp" -o "%OUT%\keygen.exe" %CONSOLE% %LIBS%
-if errorlevel 1 (
-  echo   [X] 发卡器编译失败
-  exit /b 1
-)
-echo   [OK] dist\keygen.exe
 
 rem ---------------------------------------------------------- 主程序（GUI）
 if not exist "%ROOT%\src\main.cpp" (
@@ -261,7 +246,7 @@ rem 同样因为路径含空格，这里存成带引号的字符串，下面直�
 if exist "%ROOT%\resources\app.res" set RES="%ROOT%\resources\app.res"
 if exist "%ROOT%\resources\app.rc" (
   echo   编译资源 resources\app.rc
-  windres "%ROOT%\resources\app.rc" -O coff -o "%OBJ%\app.res"
+  windres --codepage=65001 "%ROOT%\resources\app.rc" -O coff -o "%OBJ%\app.res"
   if errorlevel 1 ( echo   [X] 资源编译失败 & exit /b 1 )
   set RES="%OBJ%\app.res"
 )

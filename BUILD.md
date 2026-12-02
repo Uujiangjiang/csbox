@@ -12,7 +12,7 @@
 | 编译器 | `C:\mingw64\bin\g++.exe` — MinGW-W64 x86_64-ucrt-posix-seh, GCC **16.2.0** |
 | 用户 PATH | 已含 `C:\mingw64\bin` |
 | 探针 | `build\probe.exe` → **RESULT = ALL PASS**（6/6） |
-| 设备码对拍 | C++ 侧 `EA67-D504` **与 Python 版字节一致**；卡密 `5JT5KB-ABHHOR-FAOEEC-ALRS4R` 与 `keygen.py` 输出完全一致 |
+| 单文件产物 | `dist\CSBox.exe` 约 1.3 MB，静态链接，无运行库依赖 |
 
 **下次直接用 `build.bat` 即可，脚本会自己把 `C:\mingw64\bin` 加进 PATH。**
 
@@ -205,12 +205,14 @@ pacman -S --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-make mingw-w64-x86_64-c
 工具链就位后（`C:\mingw64\bin` 在 PATH 上），在项目根目录执行：
 
 ```powershell
-cd "D:\ds\CS Box C++"
 .\build.bat
 ```
 
-产物：`D:\ds\CS Box C++\dist\CSBox.exe`（单文件，静态链接 GCC/libstdc++/winpthread，
+产物：项目根目录下的 `dist\CSBox.exe`（单文件，静态链接 GCC/libstdc++/winpthread，
 不依赖任何 DLL）。
+
+只想编主程序、不跑前面那串联网自测时用 `build-local.bat`：它会在
+`C:\mingw64\bin` 与 `C:\msys64\ucrt64\bin` 之间自动探测工具链，同样输出到 `dist\`。
 
 手动等价命令（想自己看编译错误时用）：
 
@@ -264,10 +266,15 @@ ld.exe: .rsrc merge failure: multiple non-default manifests
 exe 编好之后：
 
 ```powershell
-& "C:\Users\Uu\AppData\Local\Programs\Inno Setup 6\ISCC.exe" setup.iss
+& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" setup.iss
 ```
 
-产物：`D:\ds\CS Box C++\dist\CS Box-安装程序.exe`（约 2.4 MB，LZMA2 极限压缩）。
+产物：`dist\CSBox安装程序1.0.18.exe`（约 2.2 MB，LZMA2 极限压缩）。
+文件名里的版本号取自 `setup.iss` 的 `#define AppVer`（三位号），改版本号时
+`AppVersion` / `AppVer` / `VersionInfoVersion` 三处一起改。
+
+> 简体中文语言文件随工程放在 `resources\ChineseSimplified.isl`，不依赖
+> Inno Setup 安装目录里的 Languages。
 
 `setup.iss` 的取舍：
 
@@ -275,18 +282,17 @@ exe 编好之后：
 - **`PrivilegesRequired=lowest` + `{autopf}`**，装到 `%LOCALAPPDATA%\Programs\`，全程不弹 UAC。
   程序运行时要管理员扫 5E 内存，那是点顶栏「提权」的事，安装阶段不该再要一次。
 - **只装一个 exe**。界面层已经编进二进制，没有 Python 版那套可改源码的 `ui\` / `ui_default\` 目录。
-- **`[UninstallDelete]` 只清 `{app}`**，绝不碰 `%APPDATA%\pwstat`（卡密、凭据、日志都在那）。
-  卸载重装后仍是已激活状态，这才是对的。
+- **`[UninstallDelete]` 只清 `{app}`**，绝不碰 `%APPDATA%\pwstat`（凭据、偏好和日志都在那）。
 
 静默安装验证（装到临时目录，不污染系统）：
 
 ```powershell
-Start-Process "dist\CS Box-安装程序.exe" -Wait -ArgumentList @(
-  "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=D:\ds\_inst_test","/NOICONS")
+Start-Process "dist\CSBox安装程序1.0.18.exe" -Wait -ArgumentList @(
+  "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$env:TEMP\_inst_test","/NOICONS")
 ```
 
-装完直接起 `D:\ds\_inst_test\CSBox.exe`，顶栏应显示授权状态（旧卡显示「已激活 · 旧版永久卡」，
-新卡显示「已激活 · 临时卡 40 分钟」之类）。
+装完直接起 `%TEMP%\_inst_test\CSBox.exe`，顶栏应显示 `V1.16` 与「就绪」；设置页只有主题、
+背景等选项 —— 本版已移除卡密系统，装完即用、无需激活。
 
 ### 开发用的截图工具
 
@@ -296,7 +302,7 @@ Start-Process "dist\CS Box-安装程序.exe" -Wait -ArgumentList @(
 ```powershell
 .\dist\shot.exe <目标exe> <输出png> [等待毫秒] [裁剪 x,y,w,h] [放大倍数]
 # 只看顶栏那 70 个像素，放大 2 倍
-.\dist\shot.exe dist\CSBox.exe D:\ds\_shots\top.png 13000 "0,0,1296,70" 2
+.\dist\shot.exe dist\CSBox.exe $env:TEMP\csbox_top.png 13000 "0,0,1296,70" 2
 ```
 
 **坑：`Bitmap` 必须在 `GdiplusShutdown` 之前析构**，否则进程以 `0xC0000005` 崩掉。
@@ -318,8 +324,6 @@ Microsoft Visual Studio`、`C:\msys64`、`C:\mingw64`、`C:\Program Files\LLVM`�
    - `gdiplus.h` + `libgdiplus.a` —— 窗口自绘、抗锯齿字体、PNG/JPG/GIF 解码
    - `winhttp.h` + `libwinhttp.a` —— 完美 / 5E 的 HTTPS 请求，走系统 TLS
    - `bcrypt.h` + `libbcrypt.a` —— SHA-256 / HMAC-SHA256 / AES-256-ECB（CNG，系统自带，免第三方加密库）
-   - `wbemidl.h` + `libwbemuuid.a` —— WMI 查 `Win32_BaseBoard.SerialNumber`
-     （**必须与 Python 版取到完全相同的字符串**，否则已发出的卡密全部作废）
    - `tlhelp32.h` / `psapi.h` —— 进程枚举 + `ReadProcessMemory` 扫 5E 客户端内存里的 JWT
    - `wincrypt.h` —— 补充哈希原语
 4. **`-static` 能出真正的单文件 exe**，体积和现在的 PyInstaller 包（17.9 MB）同量级，
@@ -327,45 +331,7 @@ Microsoft Visual Studio`、`C:\msys64`、`C:\mingw64`、`C:\Program Files\LLVM`�
 
 ---
 
-## 六、硬约束（移植中不能碰的东西）
-
-### 卡密：v1 必须字节级兼容（v2 是重写，另见第八节）
-
-`D:\ds\CS Box\cardlic.py` 的密钥构造**不能改**，否则所有已售 v1 卡密立刻作废：
-
-```
-_SALT = b"cs-pwa-lic-v1"
-_K1   = 3f7a91c4e05b28d6
-_K2   = a1d38b4706fe92c5
-_K3   = 5c92e6b1308af74d
-_K4   = 8e04f7a2c6913b5d
-
-raw = K1+K2+K3+K4              # 32 字节
-for i in 0..31: raw[i] ^= _SALT[i % 13]
-secret = SHA256(raw + _SALT)   # 32 字节
-
-device_hash = SHA256("pwa-lic|" + upper(strip(serial, [\s\-_]))) [0:4]
-payload     = device_hash(4) + serial_byte(1)        # 5 字节
-mac         = HMAC-SHA256(secret, payload)[0:10]     # 10 字节
-key         = base32(payload + mac)                  # 24 字符，XXXXXX-XXXXXX-XXXXXX-XXXXXX
-设备码       = hex(device_hash).upper()  → "A1B2-C3D4"
-```
-
-存储：`%APPDATA%\pwstat\license.json`，存**卡密原文**，每次启动重新验签。
-
-### 主板回退链顺序不能改
-
-`Win32_BaseBoard.SerialNumber` → `Win32_ComputerSystemProduct.UUID` →
-`Win32_BIOS.SerialNumber` → `Win32_LogicalDisk C: VolumeSerialNumber`。
-
-C++ 侧走 WMI COM 而不是 PowerShell 子进程，拿到的是同一个字符串。
-
-实测已对拍：主板序列号 `231230705400760` → 设备码 `EA67-D504`，
-C++ 与 Python 输出**字节一致**；两边生成的 24 字符卡密也完全相同。
-
----
-
-## 七、MinGW-w64 编译器坑（首次编译时实际踩到的）
+## 六、MinGW-w64 编译器坑（首次编译时实际踩到的）
 
 MSVC 与 MinGW-w64 在这几处**行为相反**，用 MSVC 的写法会直接编译失败或静默出错：
 
@@ -425,144 +391,13 @@ open(p, "wb").write(b)
 
 ---
 
-## 八、卡密系统（v1 兼容 + v2 新版）
-
-### 为什么重写
-
-v1 有四个问题：设备哈希只有 4 字节（2^32 碰撞空间偏小）、RFC 4648 Base32
-含 `I`/`O`/`B`（客户手抄必错）、没有版本位（将来想换格式只能全量作废）、
-没有授权类型概念（只有"永久"）。
-
-v2 把 20 字节编成 32 字符 **Crockford Base32**，一次解决全部四条。
-
-### v2 结构
-
-```
-偏移  长度  字段      说明
- 0     1    ver       格式版本 = 0x02
- 1     6    dev       SHA256("csbox-lic|" + norm(serial))[:6]     48 bit
- 7     2    serial    小端序，同一台设备最多 65536 张
- 9     1    flags     高 4 位 = 授权类型；低 4 位 = 类型参数
-10    10    mac       HMAC-SHA256(secret, payload[0..9])[:10]    80 bit
-```
-
-设备绑定 32 → **48 bit**；防伪 80 bit 不变（离线暴力仍不可行）。
-显示格式按 8 字符一组：`XXXXXXXX-XXXXXXXX-XXXXXXXX-XXXXXXXX`。
-
-Crockford 字母表 `0123456789ABCDEFGHJKMNPQRSTVWXYZ`（去掉 `I` `L` `O` `U`），
-解码时 `I`/`L` → `1`、`O` → `0`，其余非字母数字直接丢弃 —— 客户怎么抄都能认。
-
-### 授权类型（flags 高 4 位）
-
-| 值 | 类型 | 低 4 位含义 | 时长 |
-|---|---|---|---|
-| 0 | **已停用**（旧"永久"） | — | 遇到即拒 |
-| 1 | 临时卡 | 保留（当前忽略） | 固定 **40 分钟** |
-| 2 | 月卡 | 月数 1..15 | N × 30 天 |
-| 3 | 年卡 | 年数 1..15 | N × 365 天 |
-| 4–15 | 保留 | — | 遇到即拒 |
-
-时长常量三处（`license.h` / `lic_ref.py` / `keygen.html`）必须逐字对齐：
-
-```
-TEMP_MINUTES  = 40
-DAY_MINUTES   = 1440
-MONTH_MINUTES = 30 * DAY_MINUTES      # 43200，月按 30 天算，避免大小月歧义
-YEAR_MINUTES  = 365 * DAY_MINUTES     # 525600
-```
-
-`0` 曾是 v2 首发时"永久卡"用掉的编号。**不复用它、改成停用**，历史上发出去的
-v2 永久卡便自动失效，不需要逐个吊销。`kind=0` 或月/年卡参数为 0 时，`parse`
-直接返回「此卡密类型已停用（kind=N）」。
-
-v1 老卡（24 字符）一律映射为 `LicKind::Legacy`「旧版永久卡」，`minutes = 0`
-表示不过期 —— 保住"老卡不作废"的承诺。v2 卡不再有"永久"这个形态。
-
-`flags` 里**不含时间戳**，过期判断靠本地 `license.json` 里的 `activated_at`
-加上 `minutes` —— 这是离线授权的固有弱点（删配置文件即可重置），
-真要堵住得让主程序把首次激活时间也写进注册表。
-
-### v2 密钥（⚠ 定稿后不可再动）
-
-```python
-_SALT = b"csbox-lic-v2"
-_K1 = 1a3ed0edcf9fa9d1
-_K2 = 7e2272a6b622956e
-_K3 = 93af08ba9ccd55ba
-_K4 = 60fa58d4fc4f8b22
-secret = SHA256( xor(K1+K2+K3+K4, _SALT) + _SALT )
-```
-
-v1 与 v2 用两套独立密钥、两套独立设备哈希盐（`"pwa-lic|"` vs `"csbox-lic|"`）。
-同一块主板在两版下会算出**不同**的设备码，这是刻意设计，防止跨版本混用。
-
-### 双版本分派
-
-验证时按归一化后的字符数自动选路径：**32 字符走 v2，24 字符走 v1**。
-老卡继续可用，不需要做任何迁移。
-
-### 文件
-
-| 文件 | 职责 |
-|---|---|
-| `src/device.h` / `src/device.cpp` | WMI 设备探测 + 回退链 + 序列号归一化 |
-| `src/license.h` / `src/license.cpp` | v1/v2 双版本：设备码、生成、解析、校验 |
-| `tools/lic_ref.py` | **权威参照实现**（Python），C++ 结果与它不一致就是 C++ 错了 |
-| `tools/lic_test.cpp` | C++ 对拍测试，40 项；`build.bat` 里跑不过就不继续 |
-| `tools/keygen.cpp` | 发卡器（卖家专用，**不要打进发布包**） |
-| `docs/license-v2.md` | 完整设计文档 |
-
-### 发卡器用法
-
-```bat
-keygen.exe                              显示本机设备码（v1 / v2 都打）
-keygen.exe <设备码>                     发 1 张临时卡（40 分钟，默认类型）
-keygen.exe <设备码> -n 5                连发 5 张
-keygen.exe <设备码> --serial 100        起始序号 100
-keygen.exe <设备码> --temp              临时卡 40 分钟
-keygen.exe <设备码> --month 3           3 个月月卡
-keygen.exe <设备码> --annual 1          1 年年卡
-keygen.exe <设备码> --v1                发旧版 24 字符格式（永久）
-keygen.exe --decode <卡密>              查看卡密内容（含 minutes）
-keygen.exe --check  <卡密> <设备码>      校验卡密归谁
-```
-
-设备码取自主程序「设置」页显示的那一串。卡密的 payload 里存的是**设备哈希**
-而不是原始序列号，所以发卡器只需要客户报上来的设备码，不必知道主板序列号。
-
-### 实测对拍结果
-
-`build.bat` 全流程 exit=0，两套测试都 `ALL PASS`：
-
-```
-探针       [6] WMI 设备码        EA67-D504 ✓（与 Python 版一致）
-卡密对拍   v1 设备码 EA67-D504-1A2B   → D622-4B10
-          v2 设备码 EA67-D504-1A2B   → 3A00BD-857A3C
-          两版卡密逐字符吻合 lic_ref.py
-类型对拍   flags=0x10 临时卡 40 分钟 / 0x21 月卡 1 个月 / 0x31 年卡 1 年
-          0x2F 月卡 15 个月 / 0x00 永久卡编号被拒 / 月卡参数为 0 被拒
-本机真机   主板 231230705400760 → v1 码 EA67-D504 / v2 码 837E7D-8B79E5
-          本机 v1 卡密 5JT5KB-ABHHOR-FAOEEC-ALRS4R（与 keygen.py 一致）
-          v2 临时卡 0A1QWZCB-F7JG200G-R6TPXFFA-0P82QQNQ
-          v2 月卡   0A1QWZCB-F7JG2011-ZHGTBX7S-Y2BKYH20
-          v2 年卡   0A1QWZCB-F7JG201H-F1Q0F3EJ-8TP32K54
-```
-
-APK 发卡器（`keygen.html`）侧另有一个静态材料校验脚本
-`D:\ds\CS Box\android\verify_html.py` —— 本机没有 JS 引擎可以跑 WebView 里的脚本，
-它就负责把 HTML 里内嵌的密钥材料、盐值、时长常量、类型编号、自检向量
-逐项从 `lic_ref.py` 取权威值对拍，并检查括号配对与函数/导出的完整性。
-**改完 `keygen.html` 必须先跑它，再跑 `build_apk.py`。**
-
----
-
-## 九、内核常量加密（`src\obf.h`）
+## 七、内核常量加密（`src\obf.h`）
 
 ### 为什么
 
 编译出来的 exe 默认把字符串字面量明文塞在 `.rdata` 里，一条
-`strings CSBox.exe | findstr lic` 就能把盐值、网关密钥、签名密钥全捞出来。
-卡密算法再严谨，密钥摆在明面上也等于没有。
+`strings CSBox.exe | findstr 5eplay` 就能把网关密钥、签名参数全捞出来。
+密钥摆在明面上，签名再严谨也等于没有。
 
 ### 做法
 
@@ -571,7 +406,7 @@ APK 发卡器（`keygen.html`）侧另有一个静态材料校验脚本
 ```cpp
 #include "obf.h"
 
-CS_STR("cs-pwa-lic-v1")            // -> std::string，明文只在栈上活一瞬
+CS_STR("https://gate.5eplay.com")  // -> std::string，明文只在栈上活一瞬
 CS_CSTR("https://...")             // -> const char*，static 保证生命周期
 CS_KEY({0x3f,0x7a, ... })          // -> std::array<uint8_t, N>，给密钥材料用
 ```
@@ -579,7 +414,7 @@ CS_KEY({0x3f,0x7a, ... })          // -> std::array<uint8_t, N>，给密钥材�
 异或键是位置相关的（`mix(seed, i) = seed + i*31 + (i>>1)`），单一常数异或
 会被频率分析一眼看穿。`seed` 由 `__COUNTER__` 生成，同一文件里每次展开都不同。
 
-**只用在低频路径**（授权校验、请求签名、启动装配）。每帧渲染的热点绝不能放 ——
+**只用在低频路径**（请求签名、启动装配）。每帧渲染的热点绝不能放 ——
 每次求值都是一次逐字节异或。
 
 ### ⚠ 踩过的坑：`sizeof` 含结尾 NUL
@@ -589,17 +424,12 @@ CS_KEY({0x3f,0x7a, ... })          // -> std::array<uint8_t, N>，给密钥材�
 //                                    ^^^^^^^^^^^^^^^ 这个 -1 不能省
 ```
 
-第一版写成 `sizeof(s)`，于是 `"cs-pwa-lic-v1"` 解出 14 字节、末尾多一个 `0x00`，
-而旧代码用的是 `std::strlen`（13 字节）。多出来的那个 NUL 混进了异或盐和
-SHA256 输入，**所有设备码和卡密全变**，`lic_test` 38 项断言集体失败。
-判定方法是：如果全部设备码一起变，问题一定在 secret 的输入，不在 HMAC 本身。
+漏掉 `-1` 会多解出一个 `0x00`，所有依赖该常量的哈希/签名都会跟着变。
 
 ### 已覆盖的常量
 
 | 类别 | 位置 |
 |---|---|
-| v1/v2 盐、设备盐 | `src\license.cpp` |
-| V1_K / V2_K（各 32 字节） | `src\license.cpp` |
 | 完美 API 基址、Referer | `src\pwapi.cpp` |
 | PAC 封禁端点 | `src\pacdb.cpp` |
 | 5E 网关、HMAC 密钥、CA key、赛季号 | `src\api5e.cpp` |
@@ -619,8 +449,7 @@ SHA256 输入，**所有设备码和卡密全变**，`lic_test` 38 项断言集�
 ### 验证方法
 
 ```powershell
-foreach ($t in @("cs-pwa-lic-v1","csbox-lic-v2","pwa-lic|","csbox-lic|",
-                 "pwaweblogin.wmpvp.com","pvp.wanmei.com","gate.5eplay.com",
+foreach ($t in @("pwaweblogin.wmpvp.com","pvp.wanmei.com","gate.5eplay.com",
                  "28137ed61f21705e2cddf498e22fae8f","cranenew","topcrane")) {
   $r = findstr /C:"$t" /M dist\CSBox.exe 2>$null
   if ($r) { "FOUND  $t" } else { "clean  $t" }

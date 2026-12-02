@@ -1,533 +1,303 @@
-// ---------------------------------------------------------------------------
-//  CS Box C++ 版 · 全部绘制
-//
-//  一帧的流程：离屏 Canvas -> 铺背景图 -> 逐个面板铺底色/跟色 -> 上文字
-//  -> blit 到窗口 DC。整窗全自绘，没有一个子控件。
-// ---------------------------------------------------------------------------
+// UI rendering. All geometry is in logical pixels; paint applies DPI once.
 #include "app.h"
-
+#include "base.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
-#include "base.h"
-#include "matchstate.h"
-#include "pw5e.h"
-
-namespace csbox {
-namespace ui {
-
-// ===========================================================================
-//  局部工具
-// ===========================================================================
-
-static std::wstring W(const std::string& s) { return u8_to_w(s); }
-
-static std::wstring num(double v, int digits)
+namespace csbox { namespace ui {
+namespace {
+std::wstring W(const std::string& value) { return u8_to_w(value); }
+gd::Rect rect(const RECT& value)
 {
-    if (!(v == v) || v == 0.0) return L"-";
-    char b[64];
-    snprintf(b, sizeof(b), "%.*f", digits, v);
-    return W(b);
+    return gd::Rect((int)value.left,(int)value.top,(int)(value.right-value.left),(int)(value.bottom-value.top));
 }
-
-static std::wstring inum(double v)
+Align alignment(int value) { return value==1?A_CENTER:value==2?A_RIGHT:A_LEFT; }
+// Shared column edges for headers and rows. Ellipsis keeps text inside each cell.
+RECT cell(const RECT& area,const Col* columns,int index,int total,int top,int height)
 {
-    if (!(v == v) || v <= 0) return L"-";
-    char b[64];
-    snprintf(b, sizeof(b), "%lld", (long long)llround(v));
-    return W(b);
+    int offset=0;
+    for(int i=0;i<index;++i) offset+=columns[i].w;
+    const int width=area.right-area.left;
+    const int left=area.left+MulDiv(offset,width,total);
+    const int right=area.left+MulDiv(offset+columns[index].w,width,total);
+    return {left+2,top,right-2,top+height};
 }
-
-// 2026-09-25 15:49 - 16:21  ->  09-25 15:49
-static std::wstring shortdate(const std::string& s)
+std::wstring number(const Json& value,int digits)
 {
-    if (s.size() < 16) return W(s);
-    size_t cut = s.find(" - ");
-    std::string h = (cut == std::string::npos) ? s : s.substr(0, cut);
-    return W(h.size() > 16 ? h.substr(5, 11) : h);
+    if(value.is_null()) return L"—";
+    const double n=value.as_double();
+    if(!std::isfinite(n)) return L"—";
+    char buffer[64]; std::snprintf(buffer,sizeof(buffer),"%.*f",digits,n);
+    return W(buffer);
 }
-
-static std::wstring stars(size_t n) { return std::wstring(n ? n : 2, L'*'); }
-
-static Align align_of(int a)
+std::wstring date_text(const std::string& value)
 {
-    return a == 0 ? A_LEFT : (a == 1 ? A_CENTER : A_RIGHT);
+    if(value.size()>=16 && value[4]=='-' && value[7]=='-') return W(value.substr(5,11));
+    // 完美侧的 date 是 unix 秒数字、5E 侧是秒级字符串 —— as_str 之后都是
+    // 纯数字文本，识别出来转成本地时间，否则时间列会直接显示 epoch 秒。
+    if(!value.empty() && value.find_first_not_of("0123456789")==std::string::npos)
+    {
+        long long ts=std::strtoll(value.c_str(),nullptr,10);
+        if(ts>100000000000LL) ts/=1000;                     // 毫秒级
+        if(ts>100000000LL) return W(fmt_local((int64_t)ts).substr(5,11));
+    }
+    return value.empty()?L"—":W(value);
 }
-
-// ===========================================================================
-//  按钮
-// ===========================================================================
-
-void App::button(gd::Graphics& g, const Region& rg, const std::wstring& label, bool on)
+}
+void App::button(gd::Graphics& g,const Region& control,const std::wstring& label,bool on)
 {
-    bool hot = (hot_ == rg.hit && hot_arg_ == rg.arg);
-    Rgb bg  = on ? pal_.ACCENT : (hot ? pal_.BTN_HOVER : pal_.BTN_BG);
-    Rgb fg  = on ? pal_.BG     : pal_.BTN_FG;
-    Rgb ed  = on ? pal_.ACCENT : pal_.BTN_EDGE;
-
-    fill_round(g, rg.rc, 6, bg);
-    stroke_round(g, rg.rc, 6, ed, 1.0f);
-    text(g, label, rg.rc, fg, 12, false, A_CENTER);
+    const bool available=enabled(control.hit,control.arg);
+    const bool hot=available && hot_==control.hit && hot_arg_==control.arg;
+    const bool pressed=hot && pressed_==control.hit && pressed_arg_==control.arg;
+    const Rgb bg=on?pal_.ACCENT:pressed?pal_.TREE_SEL:hot?pal_.BTN_HOVER:pal_.BTN_BG;
+    const Rgb fg=!available?pal_.DIM:on?pal_.BG:pal_.BTN_FG;
+    fill_round(g,control.rc,6,bg);
+    stroke_round(g,control.rc,6,on?pal_.ACCENT:pal_.BTN_EDGE);
+    text(g,label,control.rc,fg,12,false,A_CENTER);
+    if(available && focus_==control.hit && focus_arg_==control.arg && GetFocus()==hwnd_)
+    {
+        RECT focus=control.rc; InflateRect(&focus,-3,-3);
+        stroke_round(g,focus,4,pal_.ACCENT);
+    }
 }
-
-// ===========================================================================
-//  顶栏
-// ===========================================================================
-
 void App::draw_top(gd::Graphics& g)
 {
-    RECT r = lay_.top;
-
-    // 标题
-    RECT tr{ r.left, r.top, r.left + 200, r.bottom };
-    text(g, L"CS Box", tr, pal_.TEXT, 22, true, A_LEFT);
-
-    int tw = text_width(g, L"CS Box", 22, true);
-    RECT vr{ r.left + tw + 10, r.top, r.left + tw + 110, r.bottom };
-    text(g, std::wstring(L"V") + VERSION, vr, pal_.ACCENT, 12, false, A_LEFT);
-
-    // 状态灯
-    int dx = vr.right + 8;
-    Rgb dot = busy_.load() ? pal_.GOLD : (fails_ >= 3 ? pal_.LOSE : pal_.WIN);
-    fill_round(g, RECT{ dx, r.top + 15, dx + 10, r.top + 25 }, 5, dot);
-
-    RECT sr{ dx + 16, r.top, dx + 220, r.bottom };
-    std::wstring st = busy_.load() ? L"正在刷新…"
-                    : (fails_ >= 3 ? L"接口连续失败" : L"就绪");
-    text(g, st, sr, fails_ >= 3 ? pal_.LOSE : pal_.DIM, 12, false, A_LEFT);
-
-    // 授权标记
-    for (const Region& rg : regs_)
+    const Region* panel=region(Hit::PanelSettings,0);
+    const int title_room=panel ? (int)panel->rc.left-PADX-12 : 170;
+    text(g,L"CS Box",RECT{PADX,12,PADX+std::min(100,title_room),56},pal_.TEXT,22,true);
+    if(title_room>=170)
+        text(g,std::wstring(L"V")+VERSION,RECT{PADX+106,12,PADX+170,56},pal_.ACCENT,12);
+    if(panel)
     {
-        if (rg.hit != Hit::PanelSettings) continue;
-        std::wstring s = lic_line();
-        text(g, s, rg.rc, activated_ ? pal_.WIN : pal_.GOLD, 12, false, A_RIGHT);
-    }
-
-    // 按钮
-    const struct { Hit h; const wchar_t* t; } BTNS[] = {
-        { Hit::BtnRefresh, L"刷新" },
-        { Hit::BtnElevate, L"提权" },
-        { Hit::BtnLogs,    L"日志" },
-        { Hit::BtnSettings,L"设置" },
-    };
-    for (const auto& b : BTNS)
-    {
-        const Region* rg = region(b.h, 0);
-        if (rg) button(g, *rg, b.t, false);
-    }
-}
-
-// ===========================================================================
-//  队伍表
-// ===========================================================================
-
-void App::draw_team(gd::Graphics& g, const RECT& rc, const std::vector<TRow>& rows,
-                    const std::wstring& title, Rgb accent, bool mask, int side)
-{
-    Rgb base = panel_at(rc, pal_.PANEL);
-
-    fill_round(g, rc, 8, base);
-    stroke_round(g, rc, 8, pal_.BORDER, 1.0f);
-
-    // 标题栏
-    vline(g, rc.left + 10, rc.top + 8, rc.top + BAR - 8, accent);
-    RECT tr{ rc.left + 20, rc.top, rc.right - 14, rc.top + BAR };
-    text(g, title, tr, accent, 13, true, A_LEFT);
-
-    if (mask)
-    {
-        RECT mr{ rc.right - 140, rc.top, rc.right - 14, rc.top + BAR };
-        text(g, L"未激活 · 对方已遮罩", mr, pal_.GOLD, 11, false, A_RIGHT);
-    }
-
-    const int x0 = rc.left;
-    int y = rc.top + BAR;
-
-    // 表头
-    int cx = x0;
-    for (int i = 0; i < TEAM_N; ++i)
-    {
-        RECT h{ cx + CPAD, y, cx + TEAM_COLS[i].w - CPAD, y + HDR };
-        text(g, TEAM_COLS[i].head, h, pal_.DIM, 11, false, align_of(TEAM_COLS[i].align));
-        cx += TEAM_COLS[i].w;
-    }
-    hline(g, x0, rc.right, y + HDR - 1, pal_.BORDER);
-    y += HDR;
-
-    // 数据行
-    for (int i = 0; i < TEAM_ROWS; ++i)
-    {
-        RECT rr{ x0, y, rc.right, y + RH };
-        bool sel = (sel_side_ == side && sel_row_ == i && !mask);
-
-        if (sel)                  fill_rect(g, rr, pal_.TREE_SEL);
-        else if (i % 2 == 1)      fill_rect(g, rr, pal_.PANEL_ALT);
-
-        if (i < (int)rows.size())
+        if(focus_==Hit::PanelSettings && GetFocus()==hwnd_)
+            stroke_round(g,panel->rc,4,pal_.ACCENT);
+        const int left=PADX+178,right=panel->rc.left-12;
+        if(right-left>72)
         {
-            const TRow& row = rows[i];
-            cx = x0;
-            for (int c = 0; c < TEAM_N; ++c)
-            {
-                RECT cr{ cx + CPAD, y, cx + TEAM_COLS[c].w - CPAD, y + RH };
-
-                std::wstring v = row.cells[c];
-                if (mask && c >= 2) v = stars(v.size());
-
-                Rgb fg = pal_.TEXT;
-                if (mask && c >= 2)             fg = pal_.DIM;
-                else if (c == 0)                fg = pal_.TEXT;
-                else if (c == 1)                fg = row.ban_pac ? pal_.LOSE
-                                                              : (row.ban_ok ? pal_.GOLD : pal_.DIM);
-                else if (c == 2 || c == 3)      fg = theme::rank_color(w_to_u8(row.cells[c]), prefs_.theme);
-                else                            fg = pal_.TEXT;
-
-                text(g, v, cr, fg, 12, c == 0, align_of(TEAM_COLS[c].align),
-                     true, TEAM_COLS[c].mono);
-                cx += TEAM_COLS[c].w;
-            }
+            const bool busy=busy_.load();
+            const std::wstring status=busy?L"正在刷新…":fails_>=3?L"连续失败":L"就绪";
+            text(g,status,RECT{left,12,right,56},busy?pal_.GOLD:fails_>=3?pal_.LOSE:pal_.DIM,12);
         }
-        y += RH;
     }
-
-    // 封禁横幅：贴在本队第一张有前科的玩家下面
-    int by = y + 2;
-    for (const TRow& row : rows)
+    for(const Region& control:regs_)
+        if(control.hit==Hit::BtnRefresh || control.hit==Hit::BtnElevate ||
+           control.hit==Hit::BtnLogs || control.hit==Hit::BtnSettings)
+            button(g,control,control.label,false);
+}
+void App::draw_team(gd::Graphics& g,const RECT& area,const std::vector<TRow>& rows,
+    const std::wstring& title,Rgb accent,int side)
+{
+    GraphicsStateGuard state(g);
+    g.SetClip(rect(area),gd::CombineModeIntersect);
+    fill_round(g,area,8,panel_at(area,pal_.PANEL));
+    stroke_round(g,area,8,pal_.BORDER);
+    text(g,title,RECT{area.left+12,area.top,area.right-145,area.top+BAR},accent,13,true);
+    int y=area.top+BAR;
+    for(int c=0;c<TEAM_N;++c)
+        text(g,TEAM_COLS[c].head,cell(area,TEAM_COLS,c,TEAM_W,y,HDR),pal_.DIM,11,false,alignment(TEAM_COLS[c].align));
+    hline(g,area.left,area.right,y+HDR-1,pal_.BORDER);
+    y+=HDR;
+    for(int i=0;i<TEAM_ROWS;++i,y+=RH)
     {
-        if (!row.ban_ok || row.ban.empty()) continue;
-        Rgb bg = row.ban_pac ? pal_.BAN_BG : pal_.BAN_BG_WARN;
-        Rgb ed = row.ban_pac ? pal_.BAN_EDGE : pal_.BAN_EDGE_WARN;
-
-        RECT br{ x0 + 4, by, rc.right - 4, by + BANLH };
-        fill_round(g, br, 4, bg);
-        stroke_round(g, br, 4, ed, 1.0f);
-        RECT tx{ br.left + 8, br.top, br.right - 8, br.bottom };
-        text(g, row.ban, tx, row.ban_pac ? pal_.LOSE : pal_.GOLD, 11, false, A_LEFT);
-        by += BANLH + 4;
-        if (by > rc.bottom + 40) break;
+        RECT line{area.left+1,y,area.right-1,y+RH};
+        const bool active=sel_side_==side && sel_row_==i;
+        const bool hot=hot_==Hit::TeamRow && hot_arg_==side*100+i;
+        if(active) fill_rect(g,line,pal_.TREE_SEL);
+        else if(hot) fill_rect(g,line,pal_.BTN_HOVER);
+        else if(i%2) fill_rect(g,line,pal_.PANEL_ALT);
+        if(i<(int)rows.size())
+        {
+            const TRow& row=rows[i];
+            for(int c=0;c<TEAM_N;++c)
+            {
+                const std::wstring value=row.cells[c].empty()?L"—":row.cells[c];
+                Rgb color=pal_.TEXT;
+                if(c==1) color=row.ban_pac?pal_.LOSE:row.ban_ok?pal_.GOLD:pal_.DIM;
+                if(c==2 || c==3) color=theme::rank_color(w_to_u8(row.cells[c]),prefs_.theme);
+                text(g,value,cell(area,TEAM_COLS,c,TEAM_W,y,RH),color,12,c==0,
+                    alignment(TEAM_COLS[c].align),true,TEAM_COLS[c].mono);
+            }
+            if(focus_==Hit::TeamRow && focus_arg_==side*100+i && GetFocus()==hwnd_)
+                stroke_round(g,line,2,pal_.ACCENT);
+        }
+    }
+    if(rows.empty()) text(g,L"等待对局名单",RECT{area.left,y-3*RH,area.right,y-2*RH},pal_.DIM,12,false,A_CENTER);
+    y+=6;
+    const int slots=std::max(0,(int)(area.bottom-y)/(BANLH+4));
+    const int count=(int)std::count_if(rows.begin(),rows.end(),[](const TRow& r) {return r.ban_ok && !r.ban.empty();});
+    int shown=0;
+    for(const TRow& row:rows)
+    {
+        if(!row.ban_ok || row.ban.empty()) continue;
+        if(shown>=slots) break;
+        RECT banner{area.left+5,y,area.right-5,y+BANLH};
+        fill_round(g,banner,4,row.ban_pac?pal_.BAN_BG:pal_.BAN_BG_WARN);
+        RECT label=banner; InflateRect(&label,-6,0);
+        const std::wstring message=shown==slots-1 && count>slots
+            ? L"另有 "+std::to_wstring(count-shown)+L" 条封禁信息 · 选择玩家查看"
+            : row.cells[0]+L"："+row.ban;
+        text(g,message,label,row.ban_pac?pal_.LOSE:pal_.GOLD,11);
+        y+=BANLH+4;
+        if(++shown==TEAM_ROWS) break;
     }
 }
-
 void App::draw_teams(gd::Graphics& g)
 {
-    draw_team(g, lay_.mine, snap_.mine, L"己方", pal_.WIN, false, 0);
-    draw_team(g, lay_.foes, snap_.foes, L"对方", pal_.LOSE, !activated_, 1);
+    draw_team(g,lay_.mine,snap_.mine,L"己方",pal_.WIN,0);
+    draw_team(g,lay_.foes,snap_.foes,L"对方",pal_.LOSE,1);
 }
-
-// ===========================================================================
-//  详情
-// ===========================================================================
-
 void App::draw_detail(gd::Graphics& g)
 {
-    const RECT& rc = lay_.dtitle;
-    Rgb base = panel_at(rc, pal_.PANEL);
-    fill_round(g, rc, 8, base);
-    stroke_round(g, rc, 8, pal_.BORDER, 1.0f);
-
-    const std::vector<TRow>* src = nullptr;
-    const TRow* row = nullptr;
-    if (sel_side_ == 0 && sel_row_ >= 0 && sel_row_ < (int)snap_.mine.size())
+    const TRow* row=selected_row();
+    // 标题 + 表头 + 行整块共用一块面板：此前只有标题条有底，表头和数据行
+    // 直接压在壁纸上，浅色主题配深色壁纸时一半行看不清。仍走 panel_at 按
+    // 壁纸混色（blend_safe 有亮度护栏），与上方两个队伍面板观感一致。
+    const RECT table=RECT{lay_.dtitle.left,lay_.dtitle.top,lay_.detail.right,lay_.detail.bottom};
+    fill_round(g,table,8,panel_at(table,pal_.PANEL));
+    std::wstring title=L"对局明细 · 选择上方玩家";
+    if(row) title=row->cells[0]+L" · 最近 "+std::to_wstring(row->recent.size())+L" 场";
+    if(row && !row->ban.empty()) title+=L" · "+row->ban;
+    RECT title_box=lay_.dtitle; title_box.left+=12; title_box.right-=124;
+    text(g,title,title_box,row?pal_.ACCENT:pal_.DIM,13,true);
+    for(Hit hit:{Hit::DetailUp,Hit::DetailDown})
+        if(const Region* control=region(hit,0)) button(g,*control,control->label,false);
+    for(int c=0;c<DET_N;++c)
+        text(g,DET_COLS[c].head,cell(lay_.dhead,DET_COLS,c,DET_W,lay_.dhead.top,HDR),pal_.DIM,11,false,alignment(DET_COLS[c].align));
+    hline(g,lay_.dhead.left,lay_.dhead.right,lay_.dhead.bottom-1,pal_.BORDER);
+    GraphicsStateGuard state(g);
+    g.SetClip(rect(lay_.detail),gd::CombineModeIntersect);
+    if(!row || row->recent.empty())
     {
-        src = &snap_.mine;
-        row = &snap_.mine[sel_row_];
+        text(g,row?L"暂无近期比赛记录":L"选中玩家后，可在这里查看比赛记录",lay_.detail,pal_.DIM,13,false,A_CENTER);
+        return;
     }
-    else if (sel_side_ == 1 && sel_row_ >= 0 && sel_row_ < (int)snap_.foes.size())
+    int y=lay_.detail.top;
+    for(int i=detail_offset_;i<(int)row->recent.size() && i<detail_offset_+lay_.det_rows;++i,y+=RH)
     {
-        src = &snap_.foes;
-        row = &snap_.foes[sel_row_];
+        const Json& match=row->recent[i];
+        RECT line{lay_.detail.left,y,lay_.detail.right,y+RH};
+        if(i%2) fill_rect(g,line,pal_.PANEL_ALT);
+        const bool has_result=!match["is_win"].is_null();
+        const bool win=match["is_win"].as_bool();
+        std::wstring values[8];
+        values[0]=date_text(match["date"].as_str()); values[1]=W(match["map"].as_str());
+        values[2]=has_result?(win?L"胜":L"负"):L"—";
+        values[3]=number(match["rating"],2); values[4]=number(match["rws"],2);
+        values[5]=number(match["adr"],1); values[6]=L"—";
+        const double death=match["death"].as_double();
+        if(death>0 && !match["kill"].is_null())
+            values[6]=number(Json(match["kill"].as_double()/death),2);
+        values[7]=number(match["level_info"]["level_elo"],0);
+        for(int c=0;c<DET_N;++c)
+        {
+            const Rgb color=c==2 && has_result?(win?pal_.WIN:pal_.LOSE):pal_.TEXT;
+            text(g,values[c],cell(lay_.detail,DET_COLS,c,DET_W,y,RH),color,12,false,
+                alignment(DET_COLS[c].align),true,DET_COLS[c].mono);
+        }
     }
-    (void)src;
-
-    std::wstring title;
-    if (row) title = row->cells[0] + L" · 最近 " + std::to_wstring(row->recent.size()) + L" 把";
-    else     title = L"对局明细 · 点上方玩家查看";
-
-    vline(g, rc.left + 10, rc.top + 8, rc.bottom - 8, pal_.ACCENT);
-    RECT tr{ rc.left + 20, rc.top, rc.right - 14, rc.bottom };
-    text(g, title, tr, row ? pal_.ACCENT : pal_.DIM, 13, true, A_LEFT);
-
-    // 表头
+    if((int)row->recent.size()>lay_.det_rows && lay_.det_rows>0)
     {
-        const RECT& hc = lay_.dhead;
-        int cx = hc.left;
-        for (int i = 0; i < DET_N; ++i)
-        {
-            RECT h{ cx + CPAD, hc.top, cx + DET_COLS[i].w - CPAD, hc.bottom };
-            text(g, DET_COLS[i].head, h, pal_.DIM, 11, false, align_of(DET_COLS[i].align));
-            cx += DET_COLS[i].w;
-        }
-        hline(g, hc.left, lay_.w - PADX, hc.bottom - 1, pal_.BORDER);
-    }
-
-    if (!row) return;
-    if (sel_side_ == 1 && !activated_) return;
-
-    int y = lay_.dhead.bottom;
-    for (int i = 0; i < (int)row->recent.size() && i < lay_.det_rows; ++i)
-    {
-        const Json& gm = row->recent[i];
-        RECT rr{ lay_.dhead.left, y, lay_.w - PADX, y + RH };
-        if (i % 2 == 1) fill_rect(g, rr, pal_.PANEL_ALT);
-
-        bool win = gm["is_win"].as_bool(false);
-
-        std::wstring cells[DET_N];
-        cells[0] = shortdate(gm["date"].as_str());
-        cells[1] = W(gm["map"].as_str());
-        cells[2] = win ? L"胜" : L"负";
-        cells[3] = num(gm["rating"].as_double(), 2);
-        cells[4] = num(gm["rws"].as_double(), 2);
-        cells[5] = num(gm["adr"].as_double(), 1);
-        {
-            int k = (int)gm["kill"].as_int(), d = (int)gm["death"].as_int();
-            if (d > 0)
-            {
-                char b[32];
-                snprintf(b, sizeof(b), "%.2f", (double)k / d);
-                cells[6] = W(b);
-            }
-            else cells[6] = L"-";
-        }
-        cells[7] = inum(gm["level_info"]["level_elo"].as_double());
-
-        int cx = lay_.dhead.left;
-        for (int c = 0; c < DET_N; ++c)
-        {
-            RECT cr{ cx + CPAD, y, cx + DET_COLS[c].w - CPAD, y + RH };
-            Rgb fg = pal_.TEXT;
-            if (c == 2) fg = win ? pal_.WIN : pal_.LOSE;
-            else if (c >= 3) fg = pal_.DIM;
-            text(g, cells[c], cr, fg, 12, c == 0, align_of(DET_COLS[c].align),
-                 true, DET_COLS[c].mono);
-            cx += DET_COLS[c].w;
-        }
-        det_rc_.push_back(rr);
-        y += RH;
+        const int height=lay_.detail.bottom-lay_.detail.top;
+        const int thumb=std::max(12,MulDiv(height,lay_.det_rows,(int)row->recent.size()));
+        const int top=lay_.detail.top+MulDiv(detail_offset_,height-thumb,(int)row->recent.size()-lay_.det_rows);
+        fill_round(g,RECT{lay_.detail.right-3,top,lay_.detail.right,top+thumb},1,pal_.DIM);
     }
 }
-
-// ===========================================================================
-//  底栏 / toast
-// ===========================================================================
-
 void App::draw_status(gd::Graphics& g)
 {
-    std::wstring s = snap_.status;
-    if (!snap_.procs.empty()) s = snap_.procs + L"   ·   " + s;
-
-    Rgb fg = pal_.DIM;
-    if (snap_.status_kind == 1) fg = pal_.GOLD;
-    else if (snap_.status_kind == 2) fg = pal_.LOSE;
-
-    text(g, s, lay_.status, fg, 11, false, A_LEFT);
-
-    RECT r{ lay_.w / 2, lay_.status.top, lay_.w - PADX, lay_.status.bottom };
-    std::wstring src = snap_.err.empty() ? W(snap_.source) : W(snap_.err);
-    if (!src.empty())
-        text(g, src, r, snap_.err.empty() ? pal_.DIM : pal_.LOSE, 11, false, A_RIGHT);
+    const Rgb color=snap_.status_kind==2?pal_.LOSE:snap_.status_kind==1?pal_.GOLD:pal_.DIM;
+    RECT left=lay_.status,right=lay_.status;
+    left.right=lay_.w/2-8; right.left=lay_.w/2+8;
+    text(g,snap_.status+L"  ·  作者 h0pe",left,color,11);
+    std::wstring tail=snap_.err.empty()?W(snap_.source):W(snap_.err);
+    if(const TRow* row=selected_row(); row && !row->recent.empty() && lay_.det_rows>0 && snap_.err.empty())
+        tail=std::to_wstring(detail_offset_+1)+L"–"+
+            std::to_wstring(std::min(detail_offset_+lay_.det_rows,(int)row->recent.size()))+
+            L" / "+std::to_wstring(row->recent.size())+L" 场 · 滚轮 / PageUp / PageDown";
+    text(g,tail,right,snap_.err.empty()?pal_.DIM:pal_.LOSE,11,false,A_RIGHT);
 }
-
+void App::draw_settings(gd::Graphics& g)
+{
+    gd::SolidBrush shade(gd::Color(170,0,0,0));
+    g.FillRectangle(&shade,gd::Rect(0,0,lay_.w,lay_.h));
+    fill_round(g,lay_.modal,12,pal_.PANEL);
+    stroke_round(g,lay_.modal,12,pal_.BORDER);
+    const RECT& m=lay_.modal;
+    text(g,L"设置",RECT{m.left+24,m.top+10,m.right-24,m.top+48},pal_.TEXT,20,true);
+    {
+        GraphicsStateGuard state(g);
+        g.SetClip(rect(lay_.modal_body),gd::CombineModeIntersect);
+        const wchar_t* labels[]={L"主题",L"背景图片",L"图片适配",L"背景压暗",L"面板跟色",L"窗口透明"};
+        for(int i=0;i<6;++i) text(g,labels[i],lay_.labels[i],pal_.DIM,13);
+        text(g,prefs_.bg_image.empty()?L"未设置背景图片":W(prefs_.bg_image),lay_.bg_path,pal_.DIM,11);
+        for(size_t i=modal_start_;i<regs_.size();++i)
+        {
+            const auto& control=regs_[i];
+            if(control.hit!=Hit::SetClose)
+                button(g,control,control.label,selected(control.hit,control.arg));
+        }
+    }
+    if(settings_max_>0)
+    {
+        const int height=lay_.modal_body.bottom-lay_.modal_body.top;
+        const int thumb=std::max(16,MulDiv(height,height,414));
+        const int y=lay_.modal_body.top+MulDiv(settings_offset_,height-thumb,settings_max_);
+        fill_round(g,RECT{m.right-9,y,m.right-6,y+thumb},1,pal_.DIM);
+    }
+    if(toast_.empty()) text(g,L"设置即时保存 · Esc 关闭 · Tab 切换控件",lay_.notice,pal_.DIM,11);
+    if(const Region* close=region(Hit::SetClose,0)) button(g,*close,close->label,false);
+}
 void App::draw_toast(gd::Graphics& g)
 {
-    if (toast_.empty()) return;
-    if (now_unix_ms() > toast_at_) { toast_.clear(); return; }
-
-    int w = text_width(g, toast_, 12) + 48;
-    w = std::min(w, lay_.w - 80);
-    int x = (lay_.w - w) / 2;
-    RECT rc{ x, lay_.h - 104, x + w, lay_.h - 66 };
-
-    fill_round(g, rc, 8, pal_.PANEL_ALT);
-    stroke_round(g, rc, 8, pal_.ACCENT, 1.0f);
-    text(g, toast_, rc, pal_.TEXT, 12, false, A_CENTER);
-}
-
-// ===========================================================================
-//  设置面板
-// ===========================================================================
-
-void App::draw_settings(gd::Graphics& g) {
-    int cw = canvas_.width(), ch = canvas_.height();
-    if (cw < 100 || ch < 100) return;
-
-    // ----------------------------------------------------------
-    // 1. 遮罩：LockBits 整个 canvas 位图，填充为纯黑色不透明。
-    //    走纯位图操作，不依赖 GDI+ Graphics 的 FillPath/Clear。
-    // ----------------------------------------------------------
+    if(toast_.empty() || monotonic_ms()>=toast_at_) return;
+    RECT area=lay_.notice;
+    if(!settings_)
     {
-        Gdiplus::Bitmap* src = canvas_.raw();
-        Gdiplus::BitmapData bd;
-        Gdiplus::Rect full(0, 0, cw, ch);
-        Gdiplus::Status st = src->LockBits(&full,
-            Gdiplus::ImageLockModeRead | Gdiplus::ImageLockModeWrite,
-            PixelFormat32bppARGB, &bd);
-        if (st == Gdiplus::Ok) {
-            BYTE* row = static_cast<BYTE*>(bd.Scan0);
-            for (int y = 0; y < ch; ++y) {
-                BYTE* px = row + y * bd.Stride;
-                for (int x = 0; x < cw; ++x) {
-                    px[0] = 0;  // B = 0 (黑色)
-                    px[1] = 0;  // G = 0 (黑色)
-                    px[2] = 0;  // R = 0 (黑色)
-                    px[3] = 255;  // A = 255 (完全不透明)
-                    px += 4;
-                }
-            }
-            src->UnlockBits(&bd);
-        }
+        const int width=std::min(text_width(g,toast_,12)+32,lay_.w-48);
+        area={(lay_.w-width)/2,lay_.h-76,(lay_.w+width)/2,lay_.h-38};
     }
-
-    // ----------------------------------------------------------
-    // 2. 面板体：新建独立 Bitmap，画圆角矩形 + 文字 + 按钮，
-    //    再用 DrawImage 贴到 canvas 上。绕开 FillPath 在
-    //    画布原生 Graphics 上无响应的魔咒。
-    // ----------------------------------------------------------
-    int pw = 560, ph = 460;
-    int px0 = (cw - pw) / 2, py0 = (ch - ph) / 2;
-    gd::Bitmap panel(pw, ph, PixelFormat32bppARGB);
-    {
-        gd::Graphics pg(&panel);
-        pg.SetSmoothingMode(gd::SmoothingModeAntiAlias);
-        pg.SetTextRenderingHint(gd::TextRenderingHintClearTypeGridFit);
-
-        // 圆角面板底 - 纯黑色
-        fill_round(pg, RECT{0, 0, pw, ph}, 14, 0x000000);
-
-        // 标题
-        RECT tr{28, 14, pw - 28, 52};
-        text(pg, L"设置", tr, pal_.TEXT, 18, true, A_LEFT);
-        tr.top += 52; tr.bottom += 52;
-
-        // 卡密
-        text(pg, L"卡密:", RECT{28, tr.top, 108, tr.bottom}, pal_.DIM, 13, false, A_LEFT);
-        text(pg, lic_line(), RECT{112, tr.top, pw - 28, tr.bottom}, pal_.TEXT, 13, false, A_LEFT);
-        tr.top += 32; tr.bottom += 32;
-
-        // 设备码
-        {
-            std::wstring dev = u8_to_w(dev_);
-            text(pg, L"设备码:", RECT{28, tr.top, 108, tr.bottom}, pal_.DIM, 13, false, A_LEFT);
-            text(pg, dev, RECT{112, tr.top, pw - 28, tr.bottom}, pal_.TEXT, 13, false, A_LEFT);
-        }
-        tr.top += 32; tr.bottom += 32;
-
-        // 主题
-        {
-            text(pg, L"主题:", RECT{28, tr.top, 108, tr.bottom}, pal_.DIM, 13, false, A_LEFT);
-            text(pg, theme::display(prefs_.theme), RECT{112, tr.top, pw - 28, tr.bottom}, pal_.TEXT, 13, false, A_LEFT);
-        }
-
-        // 关闭按钮
-        RECT bc{pw - 56, 10, pw - 14, 44};
-        text(pg, L"✕", bc, pal_.DIM, 16, true, A_CENTER);
-
-        // 保存按钮
-        fill_round(pg, RECT{20, ph - 60, pw - 20, ph - 20}, 8, pal_.BTN_BG);
-        text(pg, L"保存", RECT{20, ph - 60, pw - 20, ph - 20}, pal_.BTN_FG, 14, true, A_CENTER);
-    }
-
-    // 3. 贴面板到画布
-    g.DrawImage(&panel, gd::Rect(px0, py0, pw, ph), 0, 0, pw, ph, gd::UnitPixel);
+    fill_round(g,area,6,pal_.PANEL_ALT);
+    stroke_round(g,area,6,pal_.ACCENT);
+    InflateRect(&area,-8,0);
+    text(g,toast_,area,pal_.TEXT,12,false,A_CENTER);
 }
-
-// ===========================================================================
-//  一帧
-// ===========================================================================
-
-void App::paint(HDC dc, int w, int h)
+void App::paint(HDC dc,int width,int height)
 {
-    if (w <= 0 || h <= 0) return;
-    if (!canvas_.ensure(w, h)) return;
-
-    // Graphics 每帧现建，不缓存在 Canvas 里。
-    // 缓存的那份曾经出现过"画上去的东西不落盘"的怪事：同一个位图，
-    // 另起一个 Graphics 绑上去立刻生效，缓存的那个却毫无反应。
-    // 每帧重建的成本可以忽略，换来的是绑定关系永远是当场确认的。
-    gd::Graphics g(canvas_.raw());
-    g.Clear(rgb(pal_.BG));
-    g.SetSmoothingMode(gd::SmoothingModeAntiAlias);
-    g.SetTextRenderingHint(gd::TextRenderingHintClearTypeGridFit);
-    g.SetPixelOffsetMode(gd::PixelOffsetModeHalf);
-    g.SetCompositingMode(gd::CompositingModeSourceOver);
-
-    // 背景
-    bg_draw(g, bg_, w, h, prefs_.bg_fit, prefs_.bg_dim, pal_.BG);
-
-    // 开发用：逐段探针。分段 probe 才能看出是"哪一段之后的绘制没落地"。
-    static const bool trace = [] {
-        const wchar_t* cl = GetCommandLineW();
-        return cl && std::wstring(cl).find(L"--trace") != std::wstring::npos;
-    }();
-    static int tn = 0;
-    const bool t = trace && (++tn <= 3);
-    auto tp = [&](const char* tag, int x, int y) {
-        if (!t) return;
-        gd::Color c;
-        canvas_.probe(x, y, &c);
-        LOGI("[trace %d] %s (%d,%d) R=%d G=%d B=%d", tn, tag, x, y,
-             (int)c.GetR(), (int)c.GetG(), (int)c.GetB());
-    };
-    tp("背景后", 640, 430);
-    tp("背景后", 2, 2);
-    tp("背景后", 640, 75);
-
-    // 信息条
+    if(width<=0 || height<=0) return;
+    if(!canvas_.ensure(width,height))
     {
-        const RECT& rc = lay_.info;
-        Rgb base = panel_at(rc, pal_.PANEL_ALT);
-        fill_round(g, rc, 8, base);
-        stroke_round(g, rc, 8, pal_.BORDER, 1.0f);
-
-        RECT hr{ rc.left + 14, rc.top, rc.right - 280, rc.bottom };
-        text(g, snap_.headline, hr, snap_.headline == L"未检测到对局" ? pal_.DIM : pal_.TEXT,
-             14, true, A_LEFT);
-
-        std::wstring right = snap_.season_line;
-        if (right.empty()) right = W(snap_.season);
-        RECT rr{ rc.right - 274, rc.top, rc.right - 14, rc.bottom };
-        text(g, right, rr, pal_.DIM, 11, false, A_RIGHT);
+        HBRUSH brush=CreateSolidBrush(RGB((pal_.BG>>16)&255,(pal_.BG>>8)&255,pal_.BG&255));
+        RECT area{0,0,width,height}; FillRect(dc,&area,brush); DeleteObject(brush);
+        return;
     }
-
-    // 进程行
-    if (!snap_.procs.empty())
-        text(g, snap_.procs, lay_.procs, pal_.DIM, 11, false, A_LEFT);
-
-    draw_top(g);
-    tp("draw_top 后", 640, 430);
-    draw_teams(g);
-    draw_detail(g);
-    draw_status(g);
-    draw_toast(g);
-    tp("主界面后", 640, 430);
-    tp("主界面后", 2, 2);
-    tp("主界面后", 640, 75);
-    
-    if (settings_) { static int ss = 0; if (ss++ < 3) { std::wstring pn = L"D:\\ds\\_shots\\canvas_" + std::to_wstring(ss) + L".png"; canvas_.save_png(pn.c_str()); } }if (settings_) draw_settings(g);
-    tp("设置后", 640, 430);
-    tp("设置后", 2, 2);
-    tp("设置后", 640, 75);
-
-    canvas_.blit(dc);
-
-    // 开发用：--dump 时把画布本身落盘。PrintWindow 抓的是 DWM 的合成结果，
-    // 窗口没提交新帧时它会给出旧内容，排查渲染问题时不做数。
     {
-        static const bool want = [] {
-            const wchar_t* cl = GetCommandLineW();
-            return cl && std::wstring(cl).find(L"--dump") != std::wstring::npos;
-        }();
-        static int n = 0;
-        if (want && ++n == 5)
+        // End all drawing operations before using this bitmap as a blit source.
+        gd::Graphics g(canvas_.raw());
+        g.SetPageUnit(gd::UnitPixel);
+        g.ScaleTransform(dpi_/96.0f,dpi_/96.0f);
+        RECT dirty{};
+        if(GetClipBox(dc,&dirty)!=ERROR)
         {
-            const bool okp = canvas_.save_png(L"D:\\ds\\_shots\\canvas_dump.png");
-            LOGI("画布落盘 %s（%dx%d）", okp ? "成功" : "失败", canvas_.width(), canvas_.height());
+            const float scale=dpi_/96.0f;
+            g.SetClip(gd::RectF(dirty.left/scale,dirty.top/scale,
+                (dirty.right-dirty.left)/scale,(dirty.bottom-dirty.top)/scale));
         }
+        g.SetSmoothingMode(gd::SmoothingModeAntiAlias);
+        g.SetTextRenderingHint(gd::TextRenderingHintAntiAliasGridFit);
+        bg_draw(g,bg_.get(),lay_.w,lay_.h,prefs_.bg_fit,prefs_.bg_dim,pal_.BG);
+        fill_round(g,lay_.info,8,panel_at(lay_.info,pal_.PANEL_ALT));
+        RECT headline=lay_.info,season=lay_.info;
+        headline.left+=12; headline.right=lay_.info.left+(lay_.info.right-lay_.info.left)/2-8;
+        season.left=headline.right+16; season.right-=12;
+        text(g,snap_.headline,headline,pal_.TEXT,14,true);
+        text(g,snap_.season_line.empty()?W(snap_.season):snap_.season_line,season,pal_.DIM,11,false,A_RIGHT);
+        text(g,snap_.procs,lay_.procs,pal_.DIM,11);
+        draw_top(g); draw_teams(g); draw_detail(g); draw_status(g);
+        if(settings_) draw_settings(g);
+        draw_toast(g);
     }
+    canvas_.blit(dc);
 }
-
-// ---------------------------------------------------------------------------
-}  // namespace ui
-}  // namespace csbox
+} } // namespace csbox::ui

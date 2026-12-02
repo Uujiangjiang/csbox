@@ -162,7 +162,7 @@ Json decrypt_envelope(const std::string& t, const std::string& e)
     if (sep != std::string::npos) b64 = e.substr(sep + strlen(ENVELOPE_SEP));
 
     std::vector<uint8_t> ct = base64_decode(b64);
-    if (ct.empty() || ct.size() % 16 != 0) return Json();
+    if (ct.empty()) return Json();
 
     // key = 26 字节固定串 + t 的 6 位十进制文本，共 32 字节
     std::vector<uint8_t> key(ENVELOPE_KEY, ENVELOPE_KEY + strlen(ENVELOPE_KEY));
@@ -172,28 +172,33 @@ Json decrypt_envelope(const std::string& t, const std::string& e)
     key.insert(key.end(), ts.begin(), ts.end());
     if (key.size() != 32) return Json();
 
-    // 尾部按最后一个字节剥 padding（客户端就是这么做的）
-    size_t pad = 0;
-    if (!ct.empty())
+    // 客户端是标准 AES-256-ECB：padding 在**明文**尾部，密文永远是整块。
+    // 早先这里按「密文最后一个字节」去截密文 —— 那个字节是随机的，只要落在
+    // 1..16 之间就会把整块切坏，表现为偶发的「信封解密失败」，重试一次又好了。
+    // 现在先按整块解；解不出 JSON 再退回旧的截断形态（兼容个别老响应）。
+    auto decrypt_as = [&](const std::vector<uint8_t>& body) -> Json {
+        std::vector<uint8_t> pt = aes256_ecb_decrypt(body, key);
+        if (pt.empty()) return Json();
+
+        std::string text(pt.begin(), pt.end());
+
+        // 明文尾部可能还有 padding，取第一个完整 JSON 对象
+        size_t b = text.find_first_of("{");
+        if (b == std::string::npos) return Json();
+        size_t epos = text.rfind("}");
+        if (epos == std::string::npos || epos <= b) return Json();
+
+        return Json::parse(text.substr(b, epos - b + 1));
+    };
+
+    Json out = decrypt_as(ct);
+    if (out.is_null())
     {
         uint8_t last = ct.back();
-        if (last >= 1 && last <= 16) pad = last;
+        if (last >= 1 && last <= 16 && (size_t)last < ct.size())
+            out = decrypt_as(std::vector<uint8_t>(ct.begin(), ct.end() - last));
     }
-    std::vector<uint8_t> body = ct;
-    if (pad > 0 && pad <= body.size()) body.resize(body.size() - pad);
-
-    std::vector<uint8_t> pt = aes256_ecb_decrypt(body, key);
-    if (pt.empty()) return Json();
-
-    std::string text(pt.begin(), pt.end());
-
-    // 明文尾部可能还有零散字节，取第一个完整 JSON 对象
-    size_t b = text.find_first_of("{");
-    if (b == std::string::npos) return Json();
-    size_t epos = text.rfind("}");
-    if (epos == std::string::npos || epos <= b) return Json();
-
-    return Json::parse(text.substr(b, epos - b + 1));
+    return out;
 }
 
 // ------------------------------------------------------------------ unwrap
@@ -438,8 +443,11 @@ Json ladder_by_season(const std::string& season, const Credentials& c,
     Json hit = cache_get(key);
     if (!hit.is_null()) return hit;
 
+    // ★ access_token 必须放进 query：这个接口只读查询串里的 token，只放在
+    //   请求头里（pw_headers 那份）会回 1002 [PvpException]。实测 query 带上就正常。
     ApiResult r = api_get(std::string(PW_BASE_MATCH) + "/user-info/ladder-info-by-season",
-                          { { "season", season }, { "uid", who } },
+                          { { "season", season }, { "uid", who },
+                            { "access_token", c.access_token } },
                           c);
     if (!r.ok) return Json();
 
@@ -453,8 +461,10 @@ Json season_stats_all(const Credentials& c, int limit)
     if (!hit.is_null()) return hit;
 
     // ★ 这里曾经打的是 /user-info/season-stats-all —— 那个路径不存在（404）。
-    //   正确做法是逐赛季调 ladder-info-by-season，服务端返回值里就带
-    //   all_season_max_score / max_score，还有 S 档要用的 curr_s_level。
+    //   正确做法是逐赛季调 ladder-info-by-season。返回里的 score 是**赛季末**
+    //   分（不是该赛季的最高分，实测 S25 赛季末 2509 < 逐场最高 2564）；
+    //   max_score / all_season_max_score 字段实测恒为 null，别指望它们，
+    //   峰值要拿 match-list 逐场分来补（见 pwsrc 的 snapshot_api）。
     std::string cur = current_season(c);
     int cur_n = 0;
     for (char ch : cur)
@@ -517,6 +527,8 @@ Json peak_from_matches(const std::string& uid, int max_pages, int page_size,
 
     double best = 0.0;
     std::string best_season;
+    std::string best_lv;      // 峰值那局打完后的 S 段档位（0..3）
+    int best_st = -1;         // 峰值那局的星数
     int pages = 0;
 
     for (int p = 1; p <= max_pages; ++p)
@@ -536,6 +548,8 @@ Json peak_from_matches(const std::string& uid, int max_pages, int page_size,
                 best = s;
                 best_season = rec.get("score.season").as_str();
                 if (best_season.empty()) best_season = rec["season"].as_str();
+                best_lv = rec.get("score.curr_s_level").as_str();
+                best_st = (int)rec.get("score.curr_s_stars").as_int(-1);
             }
         }
 
@@ -548,8 +562,37 @@ Json peak_from_matches(const std::string& uid, int max_pages, int page_size,
     out["peak"]   = Json(best);
     out["season"] = Json(best_season);
     out["pages"]  = Json(static_cast<int64_t>(pages));
+    out["peak_s_level"] = Json(best_lv);
+    out["peak_s_stars"] = Json(best_st);
 
+    // match-list 服务端只保留最近一段时间窗口的对局（实测 ~230 场），新比赛
+    // 会把更早的挤出去；粘合层让已经看到过的峰值不因窗口滑动或某次失败而回退
+    if (Json merged = peak_sticky_merge(uid, out); !merged.is_null())
+        out = merged;
+    // pages 描述的是本次扫描的窗口，粘合层的记录不携带它，补回来
+    out["pages"] = Json(static_cast<int64_t>(pages));
     cache_put(key, out, 600.0);
+    return out;
+}
+
+// 历史峰值粘合层：按 uid 记住见过的最大峰值记录（进程内存活）。
+// 历史最高在语义上只升不降 —— 某个来源偶发失败给出更小值时不回退。
+Json peak_sticky_merge(const std::string& uid, const Json& peak)
+{
+    if (!peak.is_object()) return Json();
+    const double sc = peak["peak"].as_double(0);
+    if (!(sc > 0)) return Json();
+
+    const std::string key = "peakhi|" + uid;
+    const Json old = cache_get(key);
+    if (old.is_object() && old["peak"].as_double(0) >= sc) return old;
+
+    Json out = Json::object();
+    out["peak"]         = Json(sc);
+    out["season"]       = peak["season"];
+    out["peak_s_level"] = peak["peak_s_level"];
+    out["peak_s_stars"] = peak["peak_s_stars"];
+    cache_put(key, out, 31536000.0);
     return out;
 }
 
@@ -649,6 +692,10 @@ Json game_row(const Json& rec)
     double sc = rec.get("score.score").as_double(0.0);
     if (sc <= 0.0) sc = rec["score"].as_double(0.0);
     row["score"] = Json(sc);
+    // S 段细分：最近一把打完后，服务端在 score 里给 curr_s_level(0..3) 和星数
+    row["s_level"]    = rec.get("score.curr_s_level");
+    row["s_stars"]    = rec.get("score.curr_s_stars");
+    row["devil_rank"] = rec.get("score.devil_rank");
     row["score_change"] = Json(rec.get("score.score_change").as_int(0));
 
     std::string season = rec.get("score.season").as_str();
@@ -692,7 +739,7 @@ Json player_summary(const std::string& uid, int n, const Credentials& c)
     out["recent"] = rows;
     out["count"]  = Json(static_cast<int64_t>(rows.size()));
 
-    out["rt"]     = avg_of(rows, "rating");
+    out["rt"]     = avg_of(rows, "pw_rating");
     out["rws"]    = avg_of(rows, "rws");
     out["adpr"]   = avg_of(rows, "adpr");
     out["kd"]     = avg_of(rows, "kda");
@@ -744,6 +791,9 @@ Json local_live_match(double max_age)
     out["t_win"]      = Json();
     out["ct_win"]     = Json();
     out["started"]    = Json(false);
+    out["ts"]         = Json();          // 这条信号的时间（unix 秒）
+    out["uids"]       = Json::array();   // 本场 10 人（reportData 才有）
+    out["ended"]      = Json(false);
 
     std::wstring cache = wmpvp_root();
     if (cache.empty()) return out;
@@ -763,7 +813,10 @@ Json local_live_match(double max_age)
         return static_cast<double>(now - sec);
     };
 
-    // reportData：明文 JSON，比赛开打后写
+    // reportData：明文 JSON，**赛后**报告（对局结束那一刻才写）。
+    // ★ 字段名是 report.map / report.t_win_times / report.ct_win_times，
+    //   不是 report.t_score / ct_score —— 写错时地图为空、比分恒为 0。
+    // ★ 点号路径必须用 get()，operator[] 只查字面键。
     std::wstring rd = cache + L"\\reportData";
     double age = file_age(rd);
     if (age >= 0 && age <= max_age)
@@ -778,18 +831,44 @@ Json local_live_match(double max_age)
                 if (!mid.empty())
                 {
                     out["match_id"] = Json(mid);
-                    out["map"]      = Json(obj["report.map"].as_str());
+                    out["map"]      = Json(obj.get("report.map").as_str());
                     out["age"]      = Json(age);
+                    out["ts"]       = Json(static_cast<int64_t>(now - (int64_t)age));
                     out["source"]   = Json("reportData");
-                    out["t_win"]    = Json(obj["report.t_score"].as_int(0));
-                    out["ct_win"]   = Json(obj["report.ct_score"].as_int(0));
+                    out["t_win"]    = Json(obj.get("report.t_win_times").as_int(0));
+                    out["ct_win"]   = Json(obj.get("report.ct_win_times").as_int(0));
+
+                    int64_t end_ms   = obj.get("report.match_endtime").as_int(0);
+                    int64_t start_ms = obj.get("report.match_starttime").as_int(0);
+                    if (start_ms > 0) out["start_ts"] = Json(start_ms / 1000);
+                    if (end_ms > 0)
+                    {
+                        int64_t end_s = end_ms / 1000;
+                        out["end_ts"] = Json(end_s);
+                        out["ended"]  = Json(end_s <= now);
+                    }
+
+                    // 本场 10 人：report.players[] 里每人的 user_id
+                    Json uids = Json::array();
+                    const Json& pl = obj.get("report.players");
+                    if (pl.is_array())
+                    {
+                        for (const Json& p : pl.elems())
+                        {
+                            std::string u = p["user_id"].as_str();
+                            if (!u.empty()) uids.push_back(Json(u));
+                        }
+                    }
+                    out["uids"] = uids;
                     return out;
                 }
             }
         }
     }
 
-    // reportReady：<6位数字>$$<base64> 信封，准备/选图阶段就有，比 reportData 更早
+    // reportReady：<6位数字>$$<base64> 信封。解出来的 content 是**字符串形式的
+    // JSON**（{"content":"{\"match_id\":...}"}），要先 Json::parse 再取字段；
+    // 直接 get("content.match_id") 永远取不到。
     std::wstring rr = cache + L"\\reportReady";
     age = file_age(rr);
     if (age >= 0 && age <= max_age)
@@ -798,24 +877,30 @@ Json local_live_match(double max_age)
         if (txt)
         {
             std::string s = trim(*txt);
-            size_t sep = s.find(ENVELOPE_SEP);
-            if (sep != std::string::npos)
+            if (s.find(ENVELOPE_SEP) != std::string::npos)
             {
-                std::string t = s.substr(0, sep);
-                std::string e = s.substr(sep + strlen(ENVELOPE_SEP));
-                Json env = decrypt_envelope(t, e);
+                Json env = decrypt_envelope(s.substr(0, s.find(ENVELOPE_SEP)), s);
                 if (env.is_object())
                 {
-                    std::string mid = env["match_id"].as_str();
-                    if (mid.empty()) mid = env.get("content.match_id").as_str();
-                    if (!mid.empty())
+                    Json content = env["content"];
+                    if (content.is_string()) content = Json::parse(content.as_str());
+                    if (content.is_object())
                     {
-                        out["match_id"]   = Json(mid);
-                        out["map"]        = Json(env.get("content.map_en_name").as_str());
-                        out["age"]        = Json(age);
-                        out["source"]     = Json("reportReady");
-                        out["ready_type"] = Json(env["type"].as_int(0));
-                        return out;
+                        std::string mid = content["match_id"].as_str();
+                        if (mid.empty()) mid = env["match_id"].as_str();
+                        if (!mid.empty())
+                        {
+                            out["match_id"]   = Json(mid);
+                            out["map"]        = Json(content["map_en_name"].as_str());
+                            out["age"]        = Json(age);
+                            out["ts"]         = Json(static_cast<int64_t>(now - (int64_t)age));
+                            out["source"]     = Json("reportReady");
+                            out["ready_type"] = env["type"];
+                            std::string st = content["type"].as_str();
+                            out["ready_state"] = Json(st);
+                            out["ended"] = Json(st == "parsed");
+                            return out;
+                        }
                     }
                 }
             }
@@ -863,7 +948,10 @@ Json season_rt(const std::string& uid, const std::string& season,
             ++hits;
             ++matches;                       // ★ 累计要放在循环里，早先在
                                              //   每页开头清零，于是 matches 恒为 0
-            double rt = r["rating"].as_double(0.0);
+            // ★ 平台显示的 RT 是 pw_rating（平台口径），不是 rating。
+            //   ladder-info-by-season 的 pw_rating_avg 与按 pw_rating 逐把平均
+            //   逐位一致；用 rating 会差 0.05~0.10，肉眼一看就对不上。
+            double rt = r["pw_rating"].as_double(0.0);
             if (rt > 0.0)
             {
                 rt_sum += rt;
@@ -882,6 +970,8 @@ Json season_rt(const std::string& uid, const std::string& season,
     out["rt"]      = rated > 0 ? Json(rt_sum / (double)rated) : Json();
     out["matches"] = Json(static_cast<int64_t>(matches));
     out["wins"]    = Json(static_cast<int64_t>(wins));
+    out["rated"]   = Json(static_cast<int64_t>(rated));
+    out["no_rt"]   = Json(static_cast<int64_t>(matches - rated));
 
     cache_put(key, out, 600.0);
     return out;
@@ -1179,10 +1269,17 @@ Json live_roster(const Credentials& c, int n, const std::string& match_id)
 
     if (!live.is_null() && live.is_object() && live.items().size() > 0)
     {
-        // reportData / reportReady 要到「对局结束」那一刻才落盘最终比分，刚打完
-        // 一局时它一定是**上一局**；IPC 内存缓存是「进房间」那一刻写的。两个都在
-        // 本机，谁的时间戳更新谁代表当前局。少了这一步比较，开新局后会一直卡在
-        // 上一局，直到 reportData 被重写。
+        // 本地两路信号谁代表「当前局」：
+        //   reportData / reportReady —— 对局**结束**那一刻写的赛后报告；
+        //   IPC 内存缓存 —— 「进房间」那一刻写的本场 10 人。
+        //
+        // ★ 不能直接比文件时间：赛后报告页的落盘比新房间的查询还晚几十秒
+        //   （实测：对局 20:43:35 结束、20:44:39 进了下一局房间、20:44:55
+        //   才写完 reportData）。所以拿「报告里的 match_endtime」跟 IPC 记录
+        //   时间比，再用名单重合度兜底：
+        //     · 结束 30 秒内           -> 还是这一局，用 report
+        //     · 重合 >= 8 且 2 分钟内   -> 赛后页又查了一遍同一批人，用 report
+        //     · 其余（换人 / 过了 2 分钟）-> 已经开了新一局，切到 IPC 名单
         Json probe = ipc_match_players();
         double p_age = probe["age"].is_number() ? probe["age"].as_double() : -1.0;
         double l_age = live["age"].is_number()  ? live["age"].as_double()  : -1.0;
@@ -1191,10 +1288,41 @@ Json live_roster(const Credentials& c, int n, const std::string& match_id)
         for (const Json& u : probe["uids"].elems())
             if (u.as_str() == sid) { probe_has_self = true; break; }
 
-        if (probe_has_self && p_age >= 0.0 && l_age >= 0.0 && p_age < l_age)
+        if (probe_has_self && p_age >= 0.0)
         {
-            mid  = "";
-            live = Json::object();
+            bool switch_to_ipc = mid.empty();     // 没有 report 时直接用 IPC 名单
+
+            if (!switch_to_ipc)
+            {
+                int64_t end_ts = live["end_ts"].as_int(0);
+                if (end_ts > 0)
+                {
+                    double gap = (double)(now_unix() - end_ts) - p_age;
+                    if (gap > 30.0)
+                    {
+                        int overlap = 0;
+                        for (const Json& u : probe["uids"].elems())
+                        {
+                            for (const Json& v : live["uids"].elems())
+                                if (u.as_str() == v.as_str()) { ++overlap; break; }
+                        }
+                        bool same_lobby = live["uids"].is_array() && live["uids"].size() > 0
+                                       && overlap >= 8 && gap <= 120.0;
+                        switch_to_ipc = !same_lobby;
+                    }
+                }
+                else if (l_age >= 0.0)
+                {
+                    // 报告里没有结束时间（可能是刚开局那份）：仍然按时间先后
+                    switch_to_ipc = p_age < l_age;
+                }
+            }
+
+            if (switch_to_ipc)
+            {
+                mid  = "";
+                live = Json::object();
+            }
         }
     }
     else
@@ -1282,7 +1410,7 @@ Json live_roster(const Credentials& c, int n, const std::string& match_id)
 
 bool pwapi_selfcheck(std::string& detail)
 {
-    Credentials c = load_credentials();
+    Credentials c = ensure_credentials();
     if (!c.valid())
     {
         detail = "无本地凭据，跳过（先在完美客户端登录一次）";

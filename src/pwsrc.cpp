@@ -98,15 +98,24 @@ std::string rank_by_score(double score, const std::string& season,
             std::string name = bands[i].name;
             if (name != "S") return name;
 
-            // S 档要分子级：优先用服务端给的，其次按星数分，
-            // 两者都没有就只回 "S" —— 不臆测。
-            if (!s_level.empty()) return s_level;
+            // S 档再细分：普S / 黄金S / 钻石S / 魔王S。
+            // 服务端的 s_level 就是档位编号（0=普S … 3=魔王S），优先用它；
+            // 没有档位时再按星数阈值（10 / 25 / 50）兜底；都没有就只回 "S"。
+            if (!s_level.empty())
+            {
+                if (s_level.size() == 1 && s_level[0] >= '0' && s_level[0] <= '3')
+                {
+                    static const char* SEG[] = { "普S", "黄金S", "钻石S", "魔王S" };
+                    return SEG[s_level[0] - '0'];
+                }
+                return s_level;   // 服务端直接给了名字（如「顶级S」）
+            }
             if (s_stars >= 0)
             {
-                if (s_stars < 10) return "青铜S";
-                if (s_stars < 25) return "白银S";
-                if (s_stars < 50) return "黄金S";
-                return "钻石S";
+                if (s_stars < 10) return "普S";
+                if (s_stars < 25) return "黄金S";
+                if (s_stars < 50) return "钻石S";
+                return "魔王S";
             }
             return "S";
         }
@@ -205,7 +214,9 @@ void fetch_one(const std::string& uid, int n, const Credentials& creds,
 
     try
     {
-        out.pk = peak_from_matches(uid, 12, 20, creds);
+        // 100/页 × 12 页 = 1200 场：match-list 服务端只保留最近的一段时间窗口
+        //（实测 ~230 场），页给大一点才能把窗口里的比赛全部看到
+        out.pk = peak_from_matches(uid, 12, 100, creds);
         out.has_pk = !out.pk.is_null();
     }
     catch (const std::exception& e)
@@ -275,20 +286,24 @@ Json player_history_api(const std::vector<std::string>& uids_in,
         std::vector<double> ratings;
         for (const Json& r : rows.elems())
         {
-            double rt = jnum(r["rating"]);
+            // ★ 平台口径的 RT 是 pw_rating；rating 是原始分，两者差 0.05~0.10。
+            //   界面「近期RT」和明细里的 RT 列必须用 pw_rating，否则和客户端对不上。
+            double rt = jnum(r["pw_rating"]);
             if (rt != 0.0) ratings.push_back(rt);
 
             Json g = Json::object();
+            // ★ game_row 的键名是 win / kills / deaths（不是 is_win / kill /
+            //   death）—— 曾经按后者取，明细表的「结果」和「K/D」两列恒为 "—"
             g["match_id"]   = r["match_id"];
             g["map"]        = r["map"];
             g["date"]       = r["date"];
-            g["is_win"]     = r["is_win"];
+            g["is_win"]     = r["win"];
             g["is_tie"]     = Json(false);
             g["rating"]     = Json(rt);
             g["rws"]        = Json(jnum(r["rws"]));
             g["adr"]        = Json(jnum(r["adpr"]));
-            g["kill"]       = Json(jint(r["kill"]));
-            g["death"]      = Json(jint(r["death"]));
+            g["kill"]       = Json(jint(r["kills"]));
+            g["death"]      = Json(jint(r["deaths"]));
             {
                 Json li = Json::object();
                 li["level_elo"] = Json(jnum(r["score"]));
@@ -337,9 +352,15 @@ Json player_history_api(const std::vector<std::string>& uids_in,
 
         if (pk_score > 0)
         {
+            std::string pk_lv = f.has_pk ? f.pk["peak_s_level"].as_str() : "";
+            int pk_st = f.has_pk ? (int)f.pk["peak_s_stars"].as_int(-1) : -1;
             e["peak_score"] = Json(pk_score);
             e["peak_grade"] = Json(rank_by_score(pk_score,
-                                                 pk_season.empty() ? season : pk_season));
+                                                 pk_season.empty() ? season : pk_season,
+                                                 pk_lv, pk_st));
+            // 原始档位/星数透传：snapshot_api 合并两路峰值时要带上
+            e["peak_s_level"] = f.has_pk ? f.pk["peak_s_level"] : Json();
+            e["peak_s_stars"] = f.has_pk ? f.pk["peak_s_stars"] : Json();
         }
         else
         {
@@ -352,6 +373,14 @@ Json player_history_api(const std::vector<std::string>& uids_in,
                                    : true);
         e["peak_season"] = pk_season.empty() ? Json() : Json(pk_season);
         e["season"]      = has_text(f.sum["season"]) ? f.sum["season"] : Json(season);
+
+        // 最近一把打完后的 S 段档位/星数，给「当前」列细分用
+        if (rows.size() > 0)
+        {
+            e["curr_score"]   = rows.at(0)["score"];
+            e["curr_s_level"] = rows.at(0)["s_level"];
+            e["curr_s_stars"] = rows.at(0)["s_stars"];
+        }
 
         out[uid] = e;
     }
@@ -400,7 +429,7 @@ Json snapshot_api(const std::string& steamid, int n, std::string* api_err)
         throw std::runtime_error(msg);
     };
 
-    Credentials creds = load_credentials();
+    Credentials creds = ensure_credentials();
 
     // 优先用客户端当前登录账号：换账号后凭据文件可能还是旧的（JWT 未过期就
     // 不会重扫），拿旧 sid 去查会一直看到上一个账号的战绩。
@@ -417,9 +446,30 @@ Json snapshot_api(const std::string& steamid, int n, std::string* api_err)
 
     std::string mid = roster["match_id"].as_str();
     const Json& base = roster["base"];
-    const Json& info = roster["info"];
+    Json info = roster["info"];
+    if (!info.is_object()) info = Json::object();
     const Json& t_p  = roster["t"];
     const Json& ct_p = roster["ct"];
+
+    // detail 的 playersInfo 只有昵称/头像，没有段位分；IPC 名单（进房间时
+    // 客户端缓存的本场 10 人）里带 score / s_level / s_stars。按 uid 合并，
+    // 否则详情路径的「当前段位」会一律显示未定级，S 段也细分不出来。
+    {
+        Json ipc = ipc_match_players();
+        for (const Json& p : ipc["players"].elems())
+        {
+            std::string u = p["uid"].as_str();
+            if (u.empty() || !info.has(u)) continue;
+            if (jnum(info[u]["score"]) <= 0 && !p["score"].is_null())
+                info[u]["score"] = p["score"];
+            if (info[u]["s_level"].is_null() && !p["s_level"].is_null())
+                info[u]["s_level"] = p["s_level"];
+            if (info[u]["s_stars"].is_null() && !p["s_stars"].is_null())
+                info[u]["s_stars"] = p["s_stars"];
+            if (info[u]["ladderGrade"].as_str().empty())
+                info[u]["ladderGrade"] = p["grade"];
+        }
+    }
 
     // 自己在哪一队：players_info 的 key_order 是下发顺序，位置即阵营
     std::string my_camp;
@@ -455,13 +505,32 @@ Json snapshot_api(const std::string& steamid, int n, std::string* api_err)
                 const Json& cf = hist[uid];
 
                 double sc = jnum(raw["score"]);
+                // IPC 名单那一路 t/ct 里是空对象：分数与段位在 info[] 里
+                // （客户端内存缓存 COMMON_GET_QUERY_MATCH_PLAYER_REQ 直接带）
+                if (!(sc > 0)) sc = jnum(info[uid]["score"]);
+                // 详情路径两边都没有分数时，用最近一把打完后的大分兜底
+                if (!(sc > 0)) sc = jnum(cf["curr_score"]);
+
+                // S 段细分用的档位(0..3)与星数：优先玩家档案，其次最近一把战绩
+                const Json& lv = raw["s_level"].is_null() ? info[uid]["s_level"] : raw["s_level"];
+                const Json& st = raw["s_stars"].is_null() ? info[uid]["s_stars"] : raw["s_stars"];
+                std::string s_level = lv.as_str();
+                int s_stars = st.is_null() ? -1 : (int)st.as_int(-1);
+                if (s_level.empty() && !cf["curr_s_level"].is_null())
+                {
+                    s_level = cf["curr_s_level"].as_str();
+                    s_stars = (int)cf["curr_s_stars"].as_int(s_stars);
+                }
+
                 std::string lg = raw["ladder_grade"].as_str();
                 if (lg.empty()) lg = raw["grade"].as_str();
                 if (lg.empty()) lg = raw["official_grade"].as_str();
-                if (lg.empty() && sc > 0)
+                if (lg.empty()) lg = info[uid]["ladderGrade"].as_str();
+                // 服务端只给大类 "S" 时，用档位/星数细分成普S/黄金S/钻石S/魔王S
+                if ((lg.empty() || lg == "S") && sc > 0)
                 {
                     std::string s2 = cf["season"].as_str();
-                    lg = rank_by_score(sc, s2.empty() ? season : s2);
+                    lg = rank_by_score(sc, s2.empty() ? season : s2, s_level, s_stars);
                 }
 
                 std::string nick = info[uid]["nickname"].as_str();
@@ -473,6 +542,8 @@ Json snapshot_api(const std::string& steamid, int n, std::string* api_err)
                 c["avatar"]      = Json(info[uid]["avatar"].as_str());
                 c["score"]       = sc > 0 ? Json(sc) : Json();
                 c["ladder_grade"] = lg.empty() ? Json() : Json(lg);
+                c["s_level"]     = Json(s_level);
+                c["s_stars"]     = Json(s_stars);
                 c["season"]      = has_text(cf["season"]) ? cf["season"] : Json(season);
                 c["source"]      = Json("api");
                 cards[uid] = c;
@@ -582,57 +653,104 @@ Json snapshot_api(const std::string& steamid, int n, std::string* api_err)
     game0["source"]   = Json(pregame ? "ipc" : "api");
     game0["pregame"]  = Json(pregame);
 
-    // 历史最高：优先官方逐赛季统计（只有 token 所属账号能查），
-    // 拿不到就翻 match-list 反推（该接口接受任意 uid）。
+    // 历史最高：两个互补来源取最大，再过 peak_sticky_merge 只升不降。
+    //   a) 逐赛季官方统计（只有 token 所属账号能查）—— 全历史，但 score 是
+    //      **赛季末**分（实测 S25 赛季末 2509 < 逐场最高 2564），而且单赛季
+    //      请求偶发失败会把那一季整个丢掉，最高值随之跳动 —— 这就是界面上的
+    //      「最高」有时候不对的来源；
+    //   b) match-list 逐场分（翻 hist 里自己那份）—— 分值真实，但服务端只
+    //      保留最近一段时间窗口（实测 ~230 场），老峰值可能不在里面。
     Json peak;
     {
+        double ss_sc = 0;
+        std::string ss_season, ss_lv;
+        int ss_st = -1;
         Json seasons = season_stats_all(creds);
-        double best_sc = 0;
-        std::string best_season;
         if (seasons.is_array())
         {
             for (const Json& s : seasons.elems())
             {
                 double sc = jnum(s["score"]);
-                if (sc > best_sc)
+                if (sc > ss_sc)
                 {
-                    best_sc = sc;
-                    best_season = s["season"].as_str();
-                    if (best_season.empty()) best_season = s["id"].as_str();
+                    ss_sc = sc;
+                    ss_season = s["season"].as_str();
+                    if (ss_season.empty()) ss_season = s["id"].as_str();
+                    // 该赛季的 S 段档位/星数（赛季统计里带 curr_s_level/curr_s_stars）
+                    ss_lv = s["curr_s_level"].as_str();
+                    ss_st = (int)s["curr_s_stars"].as_int(-1);
                 }
             }
         }
+
+        double best_sc = ss_sc;
+        std::string best_season = ss_season.empty() ? season : ss_season;
+        std::string best_lv = ss_lv;
+        int best_st = ss_st;
+        const char* best_source = ss_sc > 0 ? "api:ladder-info-by-season" : "";
+
+        // match-list 逐场分可能高于赛季末分，取更大的一方
+        const double ms_sc = jnum(hist[sid]["peak_score"]);
+        if (ms_sc > best_sc)
+        {
+            best_sc = ms_sc;
+            best_lv = hist[sid]["peak_s_level"].as_str();
+            best_st = (int)hist[sid]["peak_s_stars"].as_int(-1);
+            const std::string ms_season = hist[sid]["peak_season"].as_str();
+            best_season = ms_season.empty() ? season : ms_season;
+            best_source = "api:match-list";
+        }
+
         if (best_sc > 0)
         {
+            Json rec = Json::object();
+            rec["peak"]         = Json(best_sc);
+            rec["season"]       = Json(best_season);
+            rec["peak_s_level"] = Json(best_lv);
+            rec["peak_s_stars"] = Json(static_cast<int64_t>(best_st));
+            Json hi = peak_sticky_merge(sid, rec);
+            if (hi.is_null()) hi = rec;
+
+            const std::string hi_season = hi["season"].as_str();
+            const double hi_sc = jnum(hi["peak"]);
             peak = Json::object();
-            peak["score"]  = Json(best_sc);
-            peak["grade"]  = Json(rank_by_score(best_sc,
-                                                best_season.empty() ? season : best_season));
-            peak["season"] = Json(best_season);
-            peak["source"] = Json("api:ladder-info-by-season");
-            peak["estimated"] = Json(false);
+            peak["score"]  = Json(hi_sc);
+            peak["grade"]  = Json(rank_by_score(hi_sc,
+                                                hi_season.empty() ? season : hi_season,
+                                                hi["peak_s_level"].as_str(),
+                                                (int)hi["peak_s_stars"].as_int(-1)));
+            peak["season"] = Json(hi_season);
+            peak["source"] = Json(best_source[0] ? best_source : "api:current");
+            peak["estimated"] = Json(std::string(best_source) != "api:ladder-info-by-season");
         }
     }
-    if (peak.is_null() || !peak.is_object())
+    if ((peak.is_null() || !peak.is_object()) && !sid.empty())
     {
-        Json pm = peak_from_matches(sid, 12, 20, creds);
+        // hist 里没有自己（player_summary 那路失败）时的兜底，带缓存与粘合层
+        Json pm = peak_from_matches(sid, 12, 100, creds);
         double sc = jnum(pm["peak"]);          // 键名是 "peak"，不是 "score"
         if (sc > 0)
         {
             std::string pse = pm["season"].as_str();
             peak = Json::object();
             peak["score"]  = Json(sc);
-            peak["grade"]  = Json(rank_by_score(sc, pse.empty() ? season : pse));
+            peak["grade"]  = Json(rank_by_score(sc, pse.empty() ? season : pse,
+                                                pm["peak_s_level"].as_str(),
+                                                (int)pm["peak_s_stars"].as_int(-1)));
             peak["season"] = pm["season"];
-            peak["source"] = Json(pm["source"].is_null() ? "api:match-list" : pm["source"]);
+            peak["source"] = Json("api:match-list");
             peak["estimated"] = Json(true);
         }
     }
 
     double cur_score = jnum(cards[sid]["score"]);
+    std::string cur_grade = cards[sid]["ladder_grade"].as_str();
+    if (cur_grade.empty() && cur_score > 0)
+        cur_grade = rank_by_score(cur_score, season, cards[sid]["s_level"].as_str(),
+                                  (int)cards[sid]["s_stars"].as_int(-1));
     Json current = Json::object();
     current["score"]  = cur_score > 0 ? Json(cur_score) : Json();
-    current["grade"]  = cur_score > 0 ? Json(rank_by_score(cur_score, season)) : Json();
+    current["grade"]  = cur_grade.empty() ? Json() : Json(cur_grade);
     current["season"] = Json(season);
     current["source"] = Json("api:match-list");
 
@@ -815,11 +933,13 @@ std::string match_headline(const Json& snap)
     {
         Json t = live["t_win"], c = live["ct_win"];
         bool has = (!t.is_null() && !c.is_null()) && (jint(t) != 0 || jint(c) != 0);
+        bool done = live["settled"].as_bool(false);
         if (has)
-            bits.push_back(format("T %lld : %lld CT",
+            bits.push_back(format(done ? "已结束 · T %lld : %lld CT"
+                                       : "T %lld : %lld CT",
                                   (long long)jint(t), (long long)jint(c)));
         else
-            bits.push_back("本局已开始");
+            bits.push_back(done ? "本局已结束" : "本局已开始");
     }
     else
     {
@@ -862,9 +982,15 @@ bool pwsrc_selfcheck(std::string& detail, bool with_net)
     check(rank_by_score(1901, "S25") == "A",    "1901 -> A");
     check(rank_by_score(2201, "S25") == "A++",  "2201 -> A++");
     check(rank_by_score(2401, "S25") == "S",    "2401 -> S");
-    check(rank_by_score(2401, "S25", "", 5) == "青铜S", "S + 5 星 -> 青铜S");
-    check(rank_by_score(2401, "S25", "", 60) == "钻石S", "S + 60 星 -> 钻石S");
-    check(rank_by_score(2401, "S25", "顶级S", -1) == "顶级S", "服务端给了就优先用");
+    check(rank_by_score(2401, "S25", "", 5) == "普S",    "S + 5 星 -> 普S");
+    check(rank_by_score(2401, "S25", "", 12) == "黄金S", "S + 12 星 -> 黄金S");
+    check(rank_by_score(2401, "S25", "", 30) == "钻石S", "S + 30 星 -> 钻石S");
+    check(rank_by_score(2401, "S25", "", 60) == "魔王S", "S + 60 星 -> 魔王S");
+    check(rank_by_score(2401, "S25", "0", -1) == "普S",   "s_level=0 -> 普S");
+    check(rank_by_score(2401, "S25", "1", -1) == "黄金S", "s_level=1 -> 黄金S");
+    check(rank_by_score(2401, "S25", "2", -1) == "钻石S", "s_level=2 -> 钻石S");
+    check(rank_by_score(2401, "S25", "3", -1) == "魔王S", "s_level=3 -> 魔王S");
+    check(rank_by_score(2401, "S25", "顶级S", -1) == "顶级S", "服务端给了名字就优先用");
     check(rank_by_score(1665, "S20") == "B",    "S20 走 T1 表 1665 -> B");
     check(rank_by_score(2000, "S20") == "B+",   "S20 走 T1 表 2000 -> B+");
     check(rank_by_score(0, "S25") == "未定级",  "0 分 -> 未定级");
@@ -982,7 +1108,7 @@ bool pwsrc_selfcheck(std::string& detail, bool with_net)
     if (with_net)
     {
         std::string sid = detect_active_account();
-        Credentials creds = load_credentials();
+        Credentials creds = ensure_credentials();
         if (sid.empty())
         {
             check(false, "联网自检需要当前登录账号");

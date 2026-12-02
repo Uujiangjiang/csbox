@@ -304,11 +304,21 @@ int wmain()
         if (c.valid())
         {
             check(!c.access_token.empty(), "access_token 非空");
-            int64_t e = c.jwt_exp();
-            check(e > 0, "JWT exp 能解出来", format("%lld", (long long)e));
-            detail = format("账号 %s · JWT 至 %s",
-                            c.steamid.empty() ? "(未记录)" : c.steamid.c_str(),
-                            e > 0 ? fmt_local(e).c_str() : "无法解析");
+            // 从客户端 HTTP 缓存抓来的凭据只有 access_token：Pwa-Jt 只活在
+            // 客户端进程内存里，落盘侧拿不到。不能因为「没 JWT」判失败。
+            if (c.has_jt())
+            {
+                int64_t e = c.jwt_exp();
+                check(e > 0, "JWT exp 能解出来", format("%lld", (long long)e));
+                detail = format("账号 %s · JWT 至 %s",
+                                c.steamid.empty() ? "(未记录)" : c.steamid.c_str(),
+                                e > 0 ? fmt_local(e).c_str() : "无法解析");
+            }
+            else
+            {
+                detail = format("账号 %s · 仅 access_token（无 JWT，正常）",
+                                c.steamid.empty() ? "(未记录)" : c.steamid.c_str());
+            }
             note("本机缓存的完美凭据", detail);
         }
         else

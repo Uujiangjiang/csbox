@@ -375,12 +375,19 @@ void Database::walk(int page_no, std::vector<Row>& out, int depth, std::string* 
     uint8_t type = p[0];
     uint32_t ncell = rd_be16(p + 3);
 
+    // ★ cell 指针数组紧跟在页头后面：表叶页头 8 字节（type/freeblock/ncell/
+    //   content/frag），内部页头 12 字节 —— 多出来的 4 字节是「最右子页号」。
+    //   这里曾经两种页都按 8 算，于是内部页把右子页号当成第 0 个 cell 偏移，
+    //   读出一个天文数字的页号（实测 1986491489），整表只扫到两行就报「页越界」。
+    //   IPC_MEMORY_CACHE__prod 一旦从单页长成多层 B-tree 就必然踩到。
+    const uint32_t ptr_base = (type == 5) ? 12u : 8u;
+
     if (type == 5)   // interior table
     {
         uint32_t right = rd_be32(p + 8);
         for (uint32_t i = 0; i < ncell; ++i)
         {
-            uint32_t cptr = 8 + i * 2;
+            uint32_t cptr = ptr_base + i * 2;
             if ((size_t)cptr + 2 > span) break;
             uint32_t off = rd_be16(p + cptr);
             if (off < hdr_off || (size_t)off + 4 > page_sz) continue;
@@ -394,7 +401,7 @@ void Database::walk(int page_no, std::vector<Row>& out, int depth, std::string* 
 
     for (uint32_t i = 0; i < ncell; ++i)
     {
-        uint32_t cptr = 8 + i * 2;
+        uint32_t cptr = ptr_base + i * 2;
         if ((size_t)cptr + 2 > span) break;
         uint32_t off = rd_be16(p + cptr);
         if (off < hdr_off || (size_t)off >= page_sz) continue;
@@ -448,10 +455,14 @@ Row Database::decode_cell_payload(uint64_t plen, const uint8_t* local, size_t av
     {
         const uint8_t* op = page_at((int)next);
         if (!op) break;
+        // ★ 溢出页的**前 4 字节**是下一页号，数据从偏移 4 开始，容量 usable-4。
+        //   这里曾经把布局反了（数据从 0 开始、页号读在页尾），于是只要 cell
+        //   真的溢出（>4KB 的 data 列）就整行丢弃 —— 本场玩家那条 27KB 的记录
+        //   正是这样被吃掉的，界面表现就是「读不到实时对局名单」。
         size_t take = remain < over_usable - 4 ? remain : over_usable - 4;
-        buf.insert(buf.end(), op, op + take);
+        buf.insert(buf.end(), op + 4, op + 4 + take);
         remain -= take;
-        next = rd_be32(op + over_usable - 4);
+        next = rd_be32(op);
     }
     if (remain > 0) return Row();
 

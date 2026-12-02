@@ -34,8 +34,9 @@ extern const int RANK_ORDER_N;
 
 // 分数 -> 段位名。闭区间扫描，不是 floor 查表。
 //   score<=0 或转换失败 -> "未定级"
-//   命中 S 档时：s_level 非空就用它；否则按 s_stars 分（<10 青铜S / <25 白银S
-//   / <50 黄金S / 其余 钻石S）；两者都空只返回 "S"，不臆测子级。
+//   命中 S 档时：s_level 是 0..3 就映射成 普S/黄金S/钻石S/魔王S；非数字则原样用；
+//   没有 s_level 时按 s_stars 分（<10 普S / <25 黄金S / <50 钻石S / 其余 魔王S）；
+//   两者都空只返回 "S"，不臆测子级。
 std::string rank_by_score(double score,
                           const std::string& season = "",
                           const std::string& s_level = "",

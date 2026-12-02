@@ -2,7 +2,7 @@
 //
 // 这一层不依赖任何业务概念，只处理 Windows 编程里反复出现的琐碎转换：
 // UTF-8 / UTF-16 互转、时间戳格式化、路径、注册表、错误信息。
-// 上层（http / crypto / license / 各 api 模块）都建立在这里。
+// 上层（http / crypto / 各 api 模块）都建立在这里。
 
 #pragma once
 

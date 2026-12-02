@@ -5,14 +5,16 @@
 //    5E 客户端在跑   -> build_5e()：扫内存拿 JWT，走 gate.5eplay.com
 //    否则            -> build_pw()：读落盘凭据，走 pwaweblogin.wmpapi
 //
-//  封禁查询对两条路都做，但只有完美侧的 uuid 是 SteamID64，5E 侧的 uuid 是
-//  平台内部 UUID，形状对不上，query_bans 会自己跳过。
+//  封禁查询对两条路都做：完美侧 uuid 就是 SteamID64；5E 侧用 match_detail
+//  里 user_data.steam.steamId（TRow::steamid64），没绑 Steam 的玩家跳过。
 // ---------------------------------------------------------------------------
 #include "app.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <exception>
+#include <thread>
 
 #include "api5e.h"
 #include "base.h"
@@ -62,6 +64,7 @@ static TRow row_from_pw(const Json& r)
 {
     TRow t;
     t.uuid = r["uuid"].as_str();
+    t.steamid64 = t.uuid;                                // 完美侧 uuid 就是 SteamID64
 
     const Json& sm = r["summary"];
 
@@ -86,7 +89,10 @@ Snap App::build_pw()
     Snap s;
     s.mode = "pw";
 
-    Credentials c = load_credentials();
+    // ensure_credentials：落盘凭据缺失 / 过期 / 换号时会自动从客户端缓存重扫，
+    // 不再依赖别处预先写好的 pw_credentials.json。
+    std::string cred_err;
+    Credentials c = ensure_credentials(&cred_err);
     std::string sid = detect_active_account();
     if (!sid.empty()) c.steamid = sid;
 
@@ -94,8 +100,8 @@ Snap App::build_pw()
     {
         s.status      = L"没读到完美世界客户端的登录态（客户端没开或未登录）";
         s.status_kind = 1;
-        s.err         = "credentials 缺失";
-        LOGW("完美侧：没有可用的落盘凭据");
+        s.err         = cred_err.empty() ? "credentials 缺失" : cred_err;
+        LOGW("完美侧：没有可用的落盘凭据（%s）", s.err.c_str());
         return s;
     }
     s.steamid = c.steamid;
@@ -127,14 +133,17 @@ Snap App::build_pw()
             mp = rows["games"].at(0)["map"].as_str();
         if (!mp.empty()) head = W(mp);
 
-        int sc1 = (int)live["score_t"].as_int();
-        int sc2 = (int)live["score_ct"].as_int();
+        // ★ 比分键名是 t_win / ct_win（snapshot_api 从 baseInfo.t_win_times 归一
+        //   出来的），不是 score_t / score_ct —— 写成后者时标题里的比分恒为 0。
+        int sc1 = (int)live["t_win"].as_int();
+        int sc2 = (int)live["ct_win"].as_int();
         if (sc1 || sc2)
         {
             char b[64];
             snprintf(b, sizeof(b), "   %d : %d", sc1, sc2);
             head += W(b);
         }
+        if (live["settled"].as_bool(false)) head += L"   （已结束）";
         if (!head.empty()) s.headline = head + L"   ·   完美世界竞技平台";
         else               s.headline = L"完美世界竞技平台 · 已取到双方名单";
     }
@@ -162,6 +171,7 @@ static TRow row_from_5e(const Json& p, const Json& matches, const Json& career)
 {
     TRow t;
     t.uuid = p["uuid"].as_str();
+    t.steamid64 = p["steamid64"].as_str();               // match_detail 带出的 SteamID64
 
     t.cells[0] = W(p["username"].as_str());
     t.cells[1] = L"";
@@ -248,6 +258,8 @@ Snap App::build_5e()
         s.err         = "无活跃 match_code";
         return s;
     }
+    // 内存里的代号是「最新的一局」，可能是几小时前刚结束的 —— 没过期才算进行中
+    const bool code_fresh = match_code_fresh(code);
 
     std::string season = five_e_current_season(id.jwt);
     s.season = season;
@@ -261,7 +273,8 @@ Snap App::build_5e()
         return s;
     }
 
-    FiveESide side = five_e_find_my_side(players, id.uuid);
+    // uuid 对不上时退回数字 uid 定位（JWT 的 uid 与 user_data.uid 同套）
+    FiveESide side = five_e_find_my_side(players, id.uuid, id.uid);
     if (side.mine.empty() && side.foes.empty())
     {
         s.status      = L"5E 名单里没找到自己（uuid 对不上）";
@@ -270,20 +283,52 @@ Snap App::build_5e()
         return s;
     }
 
-    auto fill = [&](const std::vector<Json>& src, std::vector<TRow>& dst) {
-        for (const Json& p : src)
-        {
-            std::string u = p["uuid"].as_str();
+    // 每人两个请求（player_match + player_career），10 人 20 个 —— 串行要好几秒，
+    // 与完美侧一样并发到 8 路，结果按槽位写回保序。
+    {
+        auto fetch = [&](const Json& p) -> TRow {
+            const std::string u = p["uuid"].as_str();
             Json pm = five_e_player_match(u, season, id.jwt);
             Json ca = five_e_player_career(u, season, id.jwt);
             Json ms = pm.is_null() ? Json::array() : pm["match_data"];
             if (ms.is_null()) ms = Json::array();
-            dst.push_back(row_from_5e(p, ms, ca));
-        }
-    };
+            return row_from_5e(p, ms, ca);
+        };
+        std::vector<TRow> mine_rows(side.mine.size()), foe_rows(side.foes.size());
+        struct Task { const Json* src; TRow* dst; };
+        std::vector<Task> tasks;
+        tasks.reserve(side.mine.size() + side.foes.size());
+        for (size_t i = 0; i < side.mine.size(); ++i) tasks.push_back({&side.mine[i], &mine_rows[i]});
+        for (size_t i = 0; i < side.foes.size(); ++i) tasks.push_back({&side.foes[i], &foe_rows[i]});
 
-    fill(side.mine, s.mine);
-    fill(side.foes, s.foes);
+        size_t workers = std::min<size_t>(8, tasks.size());
+        std::atomic<size_t> next{0};
+        // 工作线程里的异常不能穿出线程（会 terminate）：记下来，汇合后重抛，
+        // 交给 work() 的 try/catch 变成状态栏文案 —— 与串行版行为一致。
+        std::mutex err_mtx;
+        std::exception_ptr err;
+        std::vector<std::thread> pool;
+        pool.reserve(workers);
+        for (size_t t = 0; t < workers; ++t)
+            pool.emplace_back([&] {
+                try
+                {
+                    size_t i;
+                    while ((i = next.fetch_add(1)) < tasks.size())
+                        *tasks[i].dst = fetch(*tasks[i].src);
+                }
+                catch (...)
+                {
+                    std::lock_guard<std::mutex> lk(err_mtx);
+                    if (!err) err = std::current_exception();
+                }
+            });
+        for (std::thread& th : pool) th.join();
+        if (err) std::rethrow_exception(err);
+
+        for (TRow& r : mine_rows) s.mine.push_back(std::move(r));
+        for (TRow& r : foe_rows)  s.foes.push_back(std::move(r));
+    }
     s.valid = true;
 
     {
@@ -298,12 +343,17 @@ Snap App::build_5e()
                      (long long)sc.at(0).as_int(), (long long)sc.at(1).as_int());
             head += W(b);
         }
+        // 代号已过期、或服务端给的 end_time 在 5 分钟前 —— 都不是正在打的局
+        const int64_t ended = players["end_time"].as_int();
+        const bool finished = !code_fresh || (ended > 0 && now_unix() - ended > 300);
+        if (finished) head += L"   （已结束）";
         s.headline = head;
     }
 
     {
-        char b[160];
-        snprintf(b, sizeof(b), "对局 %s   ·   赛季 %s   ·   双方各 %d 人",
+        char b[180];
+        snprintf(b, sizeof(b), "%s %s   ·   赛季 %s   ·   双方各 %d 人",
+                 code_fresh ? "对局" : "最近一局",
                  code.c_str(), season.empty() ? "?" : season.c_str(),
                  (int)s.mine.size());
         s.season_line = W(b);
@@ -324,15 +374,21 @@ void App::attach_bans(Snap& s)
     std::vector<std::string> ids;
     auto collect = [&](const std::vector<TRow>& rows) {
         for (const TRow& r : rows)
-            if (is_steamid64(r.uuid)) ids.push_back(r.uuid);
+        {
+            // 完美侧 uuid 就是 SteamID64；5E 侧 uuid 是平台内部格式，
+            // 用 match_detail 带出的 steam.steamId（没有则跳过该行）
+            if (!r.steamid64.empty() && is_steamid64(r.steamid64))
+                ids.push_back(r.steamid64);
+            else if (is_steamid64(r.uuid))
+                ids.push_back(r.uuid);
+        }
     };
     collect(s.mine);
     collect(s.foes);
 
     if (ids.empty())
     {
-        // 5E 侧的 uuid 不是 SteamID64，这项天然不适用
-        LOGD("封禁查询跳过：没有 SteamID64 形状的 uuid");
+        LOGD("封禁查询跳过：没有 SteamID64 形状的身份");
         return;
     }
 
@@ -349,7 +405,9 @@ void App::attach_bans(Snap& s)
     auto apply = [&](std::vector<TRow>& rows) {
         for (TRow& r : rows)
         {
-            auto it = q.records.find(r.uuid);
+            const std::string& key = (!r.steamid64.empty() && is_steamid64(r.steamid64))
+                                     ? r.steamid64 : r.uuid;
+            auto it = q.records.find(key);
             if (it == q.records.end()) continue;
 
             const BanRecord& b = it->second;
@@ -386,13 +444,13 @@ Snap App::build()
     }
 
     // 5E 优先：客户端在跑就说明用户在用 5E
-    bool tried_5e = false;
     if (cs.five_e)
     {
-        tried_5e = true;
         s = build_5e();
-        s.procs = L"5E 客户端运行中" +
-                  std::wstring(cs.cs2 ? L"   ·   CS2 运行中" : L"");
+        std::wstring p = L"5E 客户端运行中";
+        if (cs.perfect) p += L"   ·   完美客户端运行中";
+        if (cs.cs2)     p += L"   ·   CS2 运行中";
+        s.procs = p;
     }
 
     if (!s.valid)
@@ -404,10 +462,11 @@ Snap App::build()
         s = p;
     }
 
-    // 状态文案
+    // 状态文案按实际数据来源写 —— 5E 客户端在跑但没走通时会回落到完美侧，
+    // 之前按 tried_5e 写死「5E 通路正常」，出现过完美数据配 5E 文案的样子
     if (s.valid)
     {
-        s.status = tried_5e ? L"5E 通路正常" : L"完美通路正常";
+        s.status = s.mode == "5e" ? L"5E 通路正常" : L"完美通路正常";
         s.status_kind = 0;
     }
     else if (s.status_kind == 0)

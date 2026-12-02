@@ -34,7 +34,7 @@ struct Palette
     Rgb ACCENT;         // 强调
     Rgb WIN;            // 己方
     Rgb LOSE;           // 对方
-    Rgb GOLD;           // 警告 / 未授权
+    Rgb GOLD;           // 警告
     Rgb BAN_BG;         // PAC 封禁横幅底
     Rgb BAN_EDGE;       // PAC 封禁横幅边
     Rgb BAN_BG_WARN;    // 非 PAC 封禁横幅底

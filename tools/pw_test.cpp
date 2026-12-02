@@ -106,6 +106,12 @@ int wmain()
 
     // ---------------------------------------------------------- 凭据
     printf("\n[2] 凭据\n");
+    {
+        // 走业务层同一个入口：缺失 / 过期 / 换号时它会自动从客户端缓存重扫
+        std::string why;
+        Credentials probed = ensure_credentials(&why);
+        if (!probed.valid() && !why.empty()) note("自动抓取登录态", why);
+    }
     Credentials c = load_credentials();
     std::string acc = detect_active_account();
     if (!c.valid())

@@ -90,6 +90,13 @@ Json season_stats_all(const Credentials& c, int limit = 30);
 Json peak_from_matches(const std::string& uid, int max_pages, int page_size,
                        const Credentials& c);
 
+// 历史峰值粘合层：按 uid 记住见过的最大峰值记录（进程内存活）。
+// peak 是 peak_from_matches 的记录形状 {peak, season, peak_s_level,
+// peak_s_stars}；新值更大才覆盖，否则原样返回记住的那份。
+// 历史最高在语义上只升不降 —— 某个数据源偶发失败（match-list 窗口滑动、
+// 单赛季统计请求失败）给出更小值时，界面上的「最高」不再跟着跳。
+Json peak_sticky_merge(const std::string& uid, const Json& peak);
+
 // 把一条 match-list 记录压成界面要的行
 Json game_row(const Json& rec);
 

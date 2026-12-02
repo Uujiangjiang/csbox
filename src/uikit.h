@@ -4,13 +4,17 @@
 //  只做四件事：初始化 GDI+、给一张离屏位图当画布、画矩形/圆角/文字、
 //  以及把背景图按 cover/contain/tile 铺上去。
 //
-//  所有绘制都走离屏 + 一次贴图，避免闪烁；窗口本身要「全透明」时由 main.cpp
+//  所有绘制都走离屏 + 一次贴图，避免闪烁；窗口本身要「全透明」时由 app.cpp
 //  走 WS_EX_LAYERED，这里不掺和窗口层的事。
 // ---------------------------------------------------------------------------
 #ifndef CSBOX_UIKIT_H
 #define CSBOX_UIKIT_H
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
+#include <objidl.h>
 #include <gdiplus.h>
 
 #include <string>
@@ -31,6 +35,19 @@ inline gd::Color rgb(Rgb c, BYTE a = 255)
 {
     return gd::Color(a, (BYTE)((c >> 16) & 0xFF), (BYTE)((c >> 8) & 0xFF), (BYTE)(c & 0xFF));
 }
+
+// 保存变换和裁剪状态，离开作用域后恢复。
+class GraphicsStateGuard
+{
+public:
+    explicit GraphicsStateGuard(gd::Graphics& g) : g_(g), state_(g.Save()) {}
+    ~GraphicsStateGuard() { g_.Restore(state_); }
+    GraphicsStateGuard(const GraphicsStateGuard&) = delete;
+    GraphicsStateGuard& operator=(const GraphicsStateGuard&) = delete;
+private:
+    gd::Graphics& g_;
+    gd::GraphicsState state_;
+};
 
 // ------------------------------------------------------------------ 字体
 
@@ -57,27 +74,11 @@ public:
     int  width()  const { return w_; }
     int  height() const { return h_; }
 
-    // 画布位图本体。Graphics 由调用方每帧现建 —— 缓存的 Graphics 曾出现
-    // "画上去的东西不落盘"的怪事，详见 render.cpp 的 paint()。
+    // 画布位图本体。调用方的 Graphics 必须在 blit 前结束生命周期。
     gd::Bitmap* raw() const { return bmp_; }
 
     // 贴到窗口 DC。target 的 (0,0) 就是画布左上角。
     void blit(HDC dc);
-
-    // 开发用：把画布本身存成 PNG。PrintWindow 拿到的是 DWM 的合成结果，
-    // 排查「到底画了什么」时它会骗人 —— 存画布才是唯一可信的。
-    bool save_png(const wchar_t* path);
-
-    // 开发用：读画布上某点的像素。诊断"画上去的东西到底在不在"时用。
-    bool probe(int x, int y, gd::Color* out) const;
-
-    // 开发用：不经 Graphics，直接往位图上写一个像素。
-    // 用来区分"位图被锁住了"和"Graphics 没绑到位图上"这两种完全不同的故障。
-    bool poke(int x, int y, gd::Color c)
-    {
-        if (!bmp_) return false;
-        return bmp_->SetPixel(x, y, c) == gd::Ok;
-    }
 
 private:
     gd::Bitmap* bmp_ = nullptr;

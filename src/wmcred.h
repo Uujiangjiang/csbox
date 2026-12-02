@@ -70,6 +70,23 @@ std::string account_from_game_json();
 // 三路依次尝试，返回第一个命中的。全失败返回空串。
 std::string detect_active_account();
 
+// ------------------------------------------------------------------ 登录态抓取
+
+// 完美客户端（Electron 版）的 HTTP 缓存根目录：
+//   %APPDATA%\perfectworldarena\Cache
+// 客户端把 access_token 明文拼在请求 URL 的查询串里，随 Chromium 缓存落盘。
+// 这是磁盘上唯一还能看到 token 的地方（Cookies / Local Storage / 日志都没有）。
+std::wstring client_cache_root();
+
+// 从客户端缓存里抓一份当前账号可用的凭据，并写入 pw_credentials.json。
+// 失败返回 false，why 里带中文原因；不抛异常。
+bool capture_credentials(Credentials& out, std::string* why = nullptr);
+
+// 业务层唯一应该调用的入口：读落盘凭据，缺失 / 过期 / 与当前登录账号不符时
+// 先尝试自动抓一份。直接调 load_credentials() 会永远读不到刚登录的账号 ——
+// 因为 pw_credentials.json 只有这里会写。
+Credentials ensure_credentials(std::string* why = nullptr);
+
 // ------------------------------------------------------------------ 其它
 
 // 读 %APPDATA%\Wmpvp\db\<steamid>.IPC.db（连同 -wal / -shm 一起复制到临时目录再读）

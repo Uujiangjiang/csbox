@@ -262,11 +262,17 @@ static Json player_row(const Json& p)
     row["uuid"]             = Json(lower_ascii(ud["uuid"].as_str()));
     row["username"]         = Json(ud["username"].as_str());
     row["avatar"]           = Json(ud["profile"]["avatarUrl"].as_str());
+    // SteamID64（封禁查询用）：uuid 是平台内部格式，对不上 PAC 接口；
+    // steam.steamId 才是 7656119 开头的 SteamID64。没绑 Steam 的账号是空串。
+    row["steamid64"]        = Json(ud["steam"]["steamId"].as_str());
     row["level_id"]         = Json(li["level_id"].as_int());
     row["origin_level_id"]  = Json(li["origin_level_id"].as_int());
     row["level_name"]       = Json(li["level_name"].as_str());
     row["origin_elo"]       = Json(five_e_to_double(li["origin_elo"]));
     row["change_elo"]       = Json(five_e_to_double(li["change_elo"]));
+    // ★ 服务端同时给 rating 与 rating2，取值不同。完美侧的同类问题已实测确认
+    //   （平台 RT 是 pw_rating 而非 rating），5E 这边等价字段还没拿到 5E 登录态实拍，
+    //   界面 RT 暂时仍取 rating；哪天能对上 5E 客户端显示的 RT，就改成对应的那个。
     row["rating"]           = Json(five_e_to_double(f["rating"]));
     row["rating2"]          = Json(five_e_to_double(f["rating2"]));
     row["rws"]              = Json(five_e_to_double(f["rws"]));
@@ -315,20 +321,28 @@ Json five_e_match_players(const std::string& match_code, const std::string& jwt)
     return out;
 }
 
-FiveESide five_e_find_my_side(const Json& players, const std::string& my_uuid)
+FiveESide five_e_find_my_side(const Json& players, const std::string& my_uuid,
+                              const std::string& my_uid)
 {
     FiveESide s;
-    if (my_uuid.empty()) return s;
     std::string me = lower_ascii(my_uuid);
 
     const char* pairs[2][2] = {{"group_1", "group_2"}, {"group_2", "group_1"}};
-    for (int i = 0; i < 2; ++i)
+
+    // 第一轮按 uuid（内存扫描的主判据）；uuid 没扫到或对不上时，
+    // 第二轮退回数字 uid 对 user_data.uid。
+    for (int pass = 0; pass < 2; ++pass)
     {
-        Json g = players[pairs[i][0]];
-        for (const Json& p : g.elems())
+        if (pass == 0 ? me.empty() : my_uid.empty()) continue;
+        for (int i = 0; i < 2; ++i)
         {
-            if (lower_ascii(p["uuid"].as_str()) == me)
+            Json g = players[pairs[i][0]];
+            for (const Json& p : g.elems())
             {
+                const bool mine = pass == 0
+                                  ? lower_ascii(p["uuid"].as_str()) == me
+                                  : p["uid"].as_str() == my_uid;
+                if (!mine) continue;
                 s.side = pairs[i][0];
                 for (const Json& q : g.elems()) s.mine.push_back(q);
                 for (const Json& q : players[pairs[i][1]].elems()) s.foes.push_back(q);

@@ -2,26 +2,31 @@
 //  CS Box C++ 版 · 主窗口声明
 //
 //  实现分三处，都只为了 App 这一个类服务：
-//    app.cpp     生命周期、布局、交互、偏好、卡密
+//    app.cpp     生命周期、布局、交互、偏好
 //    render.cpp  全部 GDI+ 绘制
 //    data.cpp    后台拉数据（完美侧 / 5E 侧 / 封禁）
 //    main.cpp    wWinMain，把窗口拉起来
 // ---------------------------------------------------------------------------
 #pragma once
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h>
-#include <gdiplus.h>
 
 #include <atomic>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "json.h"
-#include "license.h"
 #include "pacdb.h"
 #include "uikit.h"
 #include "uitheme.h"
@@ -33,7 +38,7 @@ namespace ui {
 //  常量
 // ===========================================================================
 
-extern const wchar_t* VERSION;          // L"1.09"
+extern const wchar_t* VERSION;          // L"1.10"
 
 constexpr int DEF_W = 1280, DEF_H = 860;
 constexpr int MIN_W = 1020, MIN_H = 660;
@@ -103,9 +108,8 @@ enum class Hit
     Dim,            // arg: 0..3
     Tint,           // arg: 0..3
     Glass,          // arg: 0..3
-    LicInput, LicActivate, LicCopy, LicClear,
     TeamRow,        // arg: side*100 + row
-    PanelSettings,
+    PanelSettings, DetailUp, DetailDown,
 };
 
 struct Region
@@ -113,6 +117,7 @@ struct Region
     RECT rc{};
     Hit  hit = Hit::None;
     int  arg = 0;
+    std::wstring label;
 };
 
 // ===========================================================================
@@ -122,6 +127,7 @@ struct Region
 struct TRow
 {
     std::string       uuid;
+    std::string       steamid64;   // SteamID64；完美侧 == uuid，5E 侧由 match_detail 带出
     std::wstring      cells[10];
     std::wstring      ban;
     bool              ban_ok  = false;
@@ -174,6 +180,7 @@ private:
     {
         int  w = DEF_W, h = DEF_H;
         RECT top{}, procs{}, info{}, mine{}, foes{}, dtitle{}, dhead{}, status{};
+        RECT detail{}, modal{}, modal_body{}, labels[6]{}, bg_path{}, notice{};
         int  det_rows = 0;
     };
     void layout();
@@ -184,7 +191,7 @@ private:
     void draw_top(gd::Graphics& g);
     void draw_teams(gd::Graphics& g);
     void draw_team(gd::Graphics& g, const RECT& rc, const std::vector<TRow>& rows,
-                   const std::wstring& title, Rgb accent, bool mask, int side);
+                   const std::wstring& title, Rgb accent, int side);
     void draw_detail(gd::Graphics& g);
     void draw_status(gd::Graphics& g);
     void draw_settings(gd::Graphics& g);
@@ -195,6 +202,17 @@ private:
     void on_move(int x, int y);
     void on_click(int x, int y);
     void on_key(int vk);
+    void activate(Hit hit, int arg = 0);
+    bool enabled(Hit hit, int arg = 0) const;
+    bool selected(Hit hit, int arg) const;
+    void focus_control(Hit hit, int arg = 0);
+    void focus_next(bool backwards);
+    void scroll_detail(int lines);
+    const TRow* selected_row() const;
+    void sync_selection();
+    int pixels(int logical) const;
+    int logical(int physical) const;
+    void invalidate(Hit hit, int arg = 0);
     Hit  pick(int x, int y, int* arg) const;
     const Region* region(Hit h, int arg) const;
 
@@ -206,11 +224,6 @@ private:
     Snap build_pw();
     Snap build_5e();
     void attach_bans(Snap& s);
-
-    // ---------------------------------------------------------- 卡密
-    void load_lic();
-    void save_lic();
-    std::wstring lic_line() const;
 
     // ---------------------------------------------------------- 偏好
     void load_prefs();
@@ -233,10 +246,18 @@ private:
     theme::Palette      pal_{};
     std::vector<Region> regs_;
 
-    std::vector<RECT> mine_rc_, foe_rc_, det_rc_;
+    size_t modal_start_ = 0;
+    UINT dpi_ = 96;
+    Hit focus_ = Hit::None, pressed_ = Hit::None;
+    int focus_arg_ = 0, pressed_arg_ = 0;
+    int detail_offset_ = 0, wheel_delta_ = 0;
+    int settings_offset_ = 0, settings_max_ = 0;
+    std::string selected_id_;
+    struct PanelColor { RECT rc; Rgb base, color; };
+    mutable std::vector<PanelColor> panel_colors_;
 
     Canvas      canvas_;
-    gd::Bitmap* bg_ = nullptr;
+    std::unique_ptr<gd::Bitmap> bg_;
 
     Snap       snap_;
     std::mutex mu_;
@@ -253,16 +274,6 @@ private:
 
     int  sel_side_ = -1;
     int  sel_row_  = -1;
-
-    License      lic_{};
-    bool         activated_ = false;
-    std::string  key_;
-    std::string  dev_;          // 展示用的设备码（v2 格式）
-    std::string  dev_v1_;       // v1 格式设备码，老卡密按它比对
-    std::string  dev_v2_;       // v2 格式设备码
-    std::string  act_at_;
-    std::wstring lic_buf_;
-    bool         lic_focus_ = false;
 
     std::wstring toast_;
     int64_t      toast_at_ = 0;

@@ -121,40 +121,50 @@ int wmain()
     // ---------------------------------------------------- 分组定位
     printf("\n[3] 己方/对方定位\n");
     {
-        auto mkp = [](const char* uuid, const char* name)
+        auto mkp = [](const char* uuid, const char* name, const char* uid)
         {
             Json p = Json::object();
             p["uuid"] = Json(std::string(uuid));
             p["username"] = Json(std::string(name));
+            p["uid"] = Json(std::string(uid));
             p["rating"] = Json(1.0);
             return p;
         };
 
         Json players = Json::object();
         Json g1 = Json::array(), g2 = Json::array();
-        g1.push_back(mkp("aaaaaaaa-1111-1111-1111-111111111111", "我"));
-        g1.push_back(mkp("bbbbbbbb-2222-2222-2222-222222222222", "队友"));
-        g2.push_back(mkp("cccccccc-3333-3333-3333-333333333333", "对手1"));
-        g2.push_back(mkp("dddddddd-4444-4444-4444-444444444444", "对手2"));
+        g1.push_back(mkp("aaaaaaaa-1111-1111-1111-111111111111", "我", "100"));
+        g1.push_back(mkp("bbbbbbbb-2222-2222-2222-222222222222", "队友", "200"));
+        g2.push_back(mkp("cccccccc-3333-3333-3333-333333333333", "对手1", "300"));
+        g2.push_back(mkp("dddddddd-4444-4444-4444-444444444444", "对手2", "400"));
         players["group_1"] = g1;
         players["group_2"] = g2;
 
         FiveESide s1 = five_e_find_my_side(players,
-                                           "AAAAAAAA-1111-1111-1111-111111111111");
+                                           "AAAAAAAA-1111-1111-1111-111111111111", "100");
         ok(s1.side == "group_1", "group_1 里找到自己", s1.side);
         ok(s1.mine.size() == 2, "己方 2 人");
         ok(s1.foes.size() == 2, "对方 2 人");
 
         FiveESide s2 = five_e_find_my_side(players,
-                                           "dddddddd-4444-4444-4444-444444444444");
+                                           "dddddddd-4444-4444-4444-444444444444", "400");
         ok(s2.side == "group_2", "group_2 里找到自己（大小写不敏感）", s2.side);
         ok(s2.mine.size() == 2 && s2.foes.size() == 2, "两侧人数正确");
 
-        FiveESide s3 = five_e_find_my_side(players, "");
-        ok(s3.side.empty() && s3.mine.empty() && s3.foes.empty(), "无 uuid -> 空结果");
+        FiveESide s3 = five_e_find_my_side(players, "", "");
+        ok(s3.side.empty() && s3.mine.empty() && s3.foes.empty(), "无 uuid 无 uid -> 空结果");
         FiveESide s4 = five_e_find_my_side(players,
-                                           "eeeeeeee-5555-5555-5555-555555555555");
+                                           "eeeeeeee-5555-5555-5555-555555555555", "999");
         ok(s4.side.empty(), "不在场上 -> side 为空");
+
+        // uuid 没扫到时按 JWT 的数字 uid 兜底定位
+        FiveESide s5 = five_e_find_my_side(players, "", "300");
+        ok(s5.side == "group_2", "uuid 缺失时按 uid 定位", s5.side);
+        ok(s5.mine.size() == 2 && s5.foes.size() == 2, "uid 兜底人数正确");
+        // uuid 命中优先，不落到 uid 轮
+        FiveESide s6 = five_e_find_my_side(players,
+                                           "AAAAAAAA-1111-1111-1111-111111111111", "300");
+        ok(s6.side == "group_1", "uuid 优先于 uid", s6.side);
 
         Json sj = s1.to_json();
         ok(sj["side"].as_str() == "group_1" && sj["mine"].size() == 2, "to_json 结构");

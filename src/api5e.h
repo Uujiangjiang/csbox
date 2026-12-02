@@ -73,9 +73,12 @@ struct FiveESide
     Json to_json() const;
 };
 
-// 把 match_detail 整理成双方各 5 名玩家 + 定位自己所在组
+// 把 match_detail 整理成双方各 5 名玩家 + 定位自己所在组。
+// my_uid 可选：内存扫描没带出 uuid 时按数字 uid 兜底（JWT 的 uid 与
+// match_detail 的 user_data.uid 是同一套编号，实测可对上）。
 Json five_e_match_players(const std::string& match_code, const std::string& jwt);
-FiveESide five_e_find_my_side(const Json& players, const std::string& my_uuid);
+FiveESide five_e_find_my_side(const Json& players, const std::string& my_uuid,
+                              const std::string& my_uid = "");
 
 // ------------------------------------------------------------ 派生计算
 // 5E 的数值字段大量以字符串返回（"1.69"），统一转 double，失败返回 0.0

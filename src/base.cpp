@@ -246,7 +246,10 @@ std::wstring pwstat_dir()
 
 std::optional<std::vector<uint8_t>> read_file(const std::wstring& path)
 {
-    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+    // FILE_SHARE_DELETE 一并给出：Chromium 的缓存块 / SQLite 库文件常被
+    // 客户端以「允许删除」的方式持有，少这一位就会打开失败。
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return std::nullopt;
 
